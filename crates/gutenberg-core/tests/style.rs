@@ -209,3 +209,52 @@ fn open_corners_and_letters_of_their_own() {
     assert!((ink(&f, 'h', 1) - ink(&base, 'h', 1)).abs() < 1.0);
     assert_eq!(Project::open(&p.save()).unwrap(), p);
 }
+
+#[test]
+fn shapes_become_one_in_four_ways() {
+    use gutenberg_core::family::merge;
+    let b = |x: f64, y: f64| outline::from_path(&gutenberg_core::kurbo::BezPath::from_svg(&format!("M{x} {y} h200 v200 h-200 Z")).unwrap());
+    let area = |o: &outline::Outline| o.iter().map(|c| c.area()).sum::<f64>();
+    let two = [b(0.0, 0.0), b(100.0, 100.0)];
+    for (mode, want) in [(Mode::Add, 70000.0), (Mode::Cut, 30000.0), (Mode::Cross, 10000.0), (Mode::Except, 60000.0)] {
+        assert!((area(&merge(&two, mode)) - want).abs() < 1.0, "{mode:?} {}", area(&merge(&two, mode)));
+    }
+    // Nothing in common leaves nothing; and three are taken in turn.
+    assert!(merge(&[b(0.0, 0.0), b(500.0, 0.0)], Mode::Cross).is_empty());
+    assert!((area(&merge(&[b(0.0, 0.0), b(100.0, 100.0), b(-100.0, -100.0)], Mode::Cut)) - 20000.0).abs() < 1.0);
+}
+
+#[test]
+fn a_drawing_comes_apart_and_goes_back_together() {
+    let mut p = sample();
+    let f = Family::build(&p).unwrap();
+    for c in "ae8B%iR".chars().filter(|c| f.drawn.contains_key(c)) {
+        p.split(c, &f.drawn[&c]);
+        assert_eq!(p.layers[&c].len(), f.drawn[&c].len());
+        let g = Family::build(&p).unwrap();
+        assert!((ink(&g, c, 1) / ink(&f, c, 1) - 1.0).abs() < 0.002, "{c} apart");
+        assert_eq!(g.drawn[&c], f.drawn[&c]);
+        p.flatten(c, &g.drawn[&c]);
+        assert!(!p.layers.contains_key(&c) && !p.bare.contains(&c));
+        assert!((ink(&Family::build(&p).unwrap(), c, 1) / ink(&f, c, 1) - 1.0).abs() < 0.002, "{c} together");
+    }
+    // Put away without layers there is no letter, and dropped there is no drawing either.
+    p.bare.insert('n');
+    assert!(!Family::build(&p).unwrap().glyphs.contains_key(&'n'));
+    p.drop_drawing('n');
+    assert!(!p.letters.contains_key(&'n') && !p.bare.contains(&'n'));
+    // A quick rebuild notices a drawing put away.
+    let mut q = sample();
+    q.layers.insert('o', vec![Layer { name: "Box".into(), path: "M0 0 H100 V500 H0 Z".into(), mode: Mode::Add, on: true }]);
+    let was = Family::build(&q).unwrap();
+    let mut r = q.clone();
+    r.bare.insert('o');
+    assert!(ink(&Family::rebuild(&r, Some((&q, &was))).unwrap(), 'o', 1) < 51000.0);
+}
+
+#[test]
+fn files_from_before_still_open() {
+    let mut all: serde_json::Value = serde_json::from_str(&sample().save()).unwrap();
+    assert!(all.as_object_mut().unwrap().remove("bare").is_some());
+    assert!(Project::open(&all.to_string()).unwrap() == sample());
+}

@@ -373,7 +373,7 @@ impl App {
             }
         });
         if let Some(c) = picked {
-            if c != self.letter { self.layer = None; self.take_tool(Tool::Select); }
+            if c != self.letter { self.chosen.clear(); self.take_tool(Tool::Select); }
             self.letter = c;
             // While writing, the case sets type.
             if self.tab == Tab::Kern { if let Some(f) = &self.family { self.space.write(&c.to_string(), f); } }

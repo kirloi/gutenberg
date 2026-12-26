@@ -3,8 +3,9 @@
 
 use crate::draw;
 use crate::theme::{brand, medium};
-use gutenberg_core::kurbo::{CubicBez, ParamCurve, ParamCurveNearest, Point, Vec2 as KVec};
+use gutenberg_core::kurbo::{CubicBez, ParamCurve, ParamCurveNearest, Point, Rect as KRect, Vec2 as KVec};
 use gutenberg_core::outline::{self, tangent, Outline};
+use gutenberg_core::Mode;
 use egui::{pos2, vec2, Align2, Color32, Key, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use std::collections::BTreeSet;
 
@@ -14,15 +15,29 @@ type At = (usize, usize);
 enum Hold { Node(At), Handle(At, bool), Side(At, f64), /// A whole contour, taken by its inside.
     Body(usize), Frame, Page }
 
+pub enum Ask { /// This layer, or the drawing, instead.
+    Only(Option<usize>), /// This one too.
+    Also(usize), Several(Vec<usize>), /// This one, and it is already being pulled.
+    Take(usize) }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Align { Left, Centre, Right, Top, Middle, Bottom }
+
 struct Drag { hold: Hold, from: Point, screen: Pos2, before: Outline }
 
 pub struct Editor {
     pub ch: char,
     /// 0 Extra Light, 1 Regular, 2 Black. Only the Regular can gain or lose points.
     pub end: usize,
-    /// Which layer over the drawing, or the drawing itself.
-    pub layer: Option<usize>,
+    /// Which layers over the drawing, or none for the drawing itself.
+    pub layers: Vec<usize>,
     pub outline: Outline,
+    /// The layer each contour is from.
+    owner: Vec<usize>,
+    /// What else the letter is made of, from the bottom up: to see, to line up with, and to pick instead.
+    pub rest: Vec<(Option<usize>, Outline, Mode)>,
+    /// Another choice of layers than the one there is, made on the page.
+    pub ask: Option<Ask>,
     picked: BTreeSet<At>,
     drag: Option<Drag>,
     /// The page point in the middle, and pixels per unit; none until first shown.
@@ -36,6 +51,8 @@ pub struct Lines {
     pub names: &'static [&'static str],
     pub under: Outline,
     pub cuts: bool,
+    /// Whether keys are for the page: not while a window is over it or a path is being drawn.
+    pub keys: bool,
     pub snap: bool,
     /// The letter's own space in white.
     pub paper: bool,
@@ -44,7 +61,7 @@ pub struct Lines {
 }
 
 impl Editor {
-    pub fn new(ch: char, end: usize, layer: Option<usize>) -> Editor { Editor { ch, end, layer, outline: vec![], picked: BTreeSet::new(), drag: None, view: None } }
+    pub fn new(ch: char, end: usize, layers: Vec<usize>) -> Editor { Editor { ch, end, layers, outline: vec![], owner: vec![], rest: vec![], ask: None, picked: BTreeSet::new(), drag: None, view: None } }
     /// The same place on the page, for another layer or weight of the letter.
     pub fn see_as(mut self, other: Option<Editor>) -> Editor { self.view = other.filter(|o| o.ch == self.ch).and_then(|o| o.view); self }
 
@@ -92,9 +109,82 @@ impl Editor {
         true
     }
 
-    /// The outline as it is now, unless a hand is on it.
-    pub fn load(&mut self, o: Outline) {
+    /// What each layer has come to. One with nothing left is there too, empty.
+    pub fn parts(&self) -> Vec<(usize, Outline)> {
+        self.layers.iter().map(|&l| (l, self.outline.iter().zip(&self.owner).filter(|k| *k.1 == l).map(|k| k.0.clone()).collect())).collect()
+    }
+
+    /// What moves as one: all of a layer, or a contour of the drawing.
+    fn together(&self, c: usize) -> Vec<usize> {
+        if self.layers.is_empty() { vec![c] } else { (0..self.outline.len()).filter(|&k| self.owner[k] == self.owner[c]).collect() }
+    }
+    fn nodes_of(&self, contours: &[usize]) -> Vec<At> { contours.iter().flat_map(|&c| (0..self.outline[c].len()).map(move |i| (c, i))).collect() }
+
+    /// The things picked, each with its box: whole shapes, and points of shapes that aren't picked whole.
+    fn units(&self) -> Vec<(BTreeSet<At>, KRect)> {
+        let mut all = vec![];
+        let mut seen = BTreeSet::new();
+        for c in 0..self.outline.len() {
+            if !seen.insert(c) { continue; }
+            let group = self.together(c);
+            seen.extend(group.iter().copied());
+            if group.iter().all(|&c| self.is_whole(c)) {
+                let o: Outline = group.iter().map(|&c| self.outline[c].clone()).collect();
+                if let Some(b) = outline::bounds(&o) { all.push((self.nodes_of(&group).into_iter().collect(), b)); }
+            } else {
+                all.extend(self.nodes_of(&group).into_iter().filter(|a| self.picked.contains(a)).map(|a| { let p = self.node(a); (BTreeSet::from([a]), KRect::from_points(p, p)) }));
+            }
+        }
+        all
+    }
+    pub fn things(&self) -> usize { self.units().len() }
+
+    /// Several line up with each other. One point goes by the shape it is of. One shape alone goes by the rest of the letter from side to side, or by its
+    /// own space when there is none, and by the baseline and `top` up and down.
+    pub fn align(&mut self, how: Align, top: f64, space: (f64, f64)) -> bool {
+        let units = self.units();
+        let to = match &units[..] {
+            [] => return false,
+            [(one, _)] if one.len() == 1 => self.outline[one.first().unwrap().0].bounds(),
+            [_] => {
+                let others: Outline = self.rest.iter().filter(|r| r.2 != Mode::Guide).flat_map(|r| r.1.clone()).chain(self.outline.iter().enumerate().filter(|(c, k)| !(0..k.len()).any(|i| self.picked.contains(&(*c, i)))).map(|k| k.1.clone())).collect();
+                let (x0, x1) = outline::bounds(&others).map_or(space, |b| (b.x0, b.x1));
+                KRect::new(x0, 0.0, x1, top)
+            }
+            all => all.iter().map(|u| u.1).reduce(|a, b| a.union(b)).unwrap(),
+        };
+        for (which, b) in units {
+            let d = match how {
+                Align::Left => KVec::new(to.x0 - b.x0, 0.0), Align::Centre => KVec::new(to.center().x - b.center().x, 0.0), Align::Right => KVec::new(to.x1 - b.x1, 0.0),
+                Align::Top => KVec::new(0.0, to.y1 - b.y1), Align::Middle => KVec::new(0.0, to.center().y - b.center().y), Align::Bottom => KVec::new(0.0, to.y0 - b.y0),
+            };
+            self.move_nodes(&which, d);
+        }
+        true
+    }
+
+    /// As much room between each and the next, the outer two staying where they are.
+    pub fn space_out(&mut self, across: bool) -> bool {
+        let side = |b: &KRect| if across { (b.x0, b.x1) } else { (b.y0, b.y1) };
+        let mut units = self.units();
+        if units.len() < 3 { return false; }
+        units.sort_by(|a, b| { let (a, b) = (side(&a.1), side(&b.1)); (a.0 + a.1).total_cmp(&(b.0 + b.1)) });
+        let (from, to) = (side(&units[0].1).0, side(&units[units.len() - 1].1).1);
+        let filled: f64 = units.iter().map(|u| side(&u.1).1 - side(&u.1).0).sum();
+        let gap = (to - from - filled) / (units.len() - 1) as f64;
+        let mut at = from;
+        for (which, b) in units {
+            let (a, z) = side(&b);
+            self.move_nodes(&which, if across { KVec::new(at - a, 0.0) } else { KVec::new(0.0, at - a) });
+            at += z - a + gap;
+        }
+        true
+    }
+
+    /// The outline as it is now, and the layer each contour is from, unless a hand is on it.
+    pub fn load(&mut self, o: Outline, owner: Vec<usize>) {
         if self.drag.is_some() { return; }
+        self.owner = owner;
         self.picked.retain(|&(c, i)| o.get(c).is_some_and(|c| i < c.len()));
         self.outline = o;
     }
@@ -180,24 +270,31 @@ impl Editor {
     }
 
     pub fn remove(&mut self) -> bool {
-        let mut any = false;
-        for (c, i) in std::mem::take(&mut self.picked).into_iter().rev() {
-            if self.outline[c].len() <= 2 {
-                if self.outline.len() > 1 { self.outline.remove(c); any = true; }
-                continue;
-            }
-            let n = self.outline[c].len();
-            let prev = (i + n - 1) % n;
-            let (a, b) = (self.outline[c].seg(prev), self.outline[c].seg(i));
-            if !(self.outline[c].is_line(prev) && self.outline[c].is_line(i)) {
-                // The two outer handles reach over what the two pieces covered.
-                let (la, lb) = ((a.p3 - a.p0).hypot().max(1e-6), (b.p3 - b.p0).hypot().max(1e-6));
-                self.outline[c].nodes[prev].out = Some((a.p0 + (a.p1 - a.p0) * ((la + lb) / la), b.p3 + (b.p2 - b.p3) * ((la + lb) / lb)));
-            }
-            self.outline[c].nodes.remove(i);
-            any = true;
+        let any = self.any_picked();
+        let picked = std::mem::take(&mut self.picked);
+        // Downwards, so that what is still to come keeps its place.
+        for c in (0..self.outline.len()).rev() {
+            let gone = picked.iter().filter(|a| a.0 == c).count();
+            if gone == 0 { continue; }
+            let left = self.outline[c].len() - gone;
+            for a in picked.iter().rev().filter(|a| a.0 == c && left > 0) { self.remove_point(*a); }
+            // Two points hold a shape only with a curve between them.
+            let k = &self.outline[c];
+            if left < 2 || (left == 2 && k.is_line(0) && k.is_line(1)) { self.outline.remove(c); self.owner.remove(c); }
         }
         any
+    }
+
+    fn remove_point(&mut self, (c, i): At) {
+        let n = self.outline[c].len();
+        let prev = (i + n - 1) % n;
+        let (a, b) = (self.outline[c].seg(prev), self.outline[c].seg(i));
+        if !(self.outline[c].is_line(prev) && self.outline[c].is_line(i)) {
+            // The two outer handles reach over what the two pieces covered.
+            let (la, lb) = ((a.p3 - a.p0).hypot().max(1e-6), (b.p3 - b.p0).hypot().max(1e-6));
+            self.outline[c].nodes[prev].out = Some((a.p0 + (a.p1 - a.p0) * ((la + lb) / la), b.p3 + (b.p2 - b.p3) * ((la + lb) / lb)));
+        }
+        self.outline[c].nodes.remove(i);
     }
 
     fn node(&self, (c, i): At) -> Point { self.outline[c].nodes[i].p }
@@ -279,8 +376,12 @@ impl Editor {
         let alt = ui.input(|i| i.modifiers.alt);
         if resp.drag_started_by(egui::PointerButton::Primary) && fingers.is_none() {
             if let Some(at) = press {
-                let body = || self.inside(from_screen(at, area, centre, k)).filter(|&c| self.layer.is_some() || self.is_whole(c)).map(Hold::Body);
-                let hold = self.find(at, reach, &to).or_else(body).unwrap_or(if touch { Hold::Page } else { Hold::Frame });
+                let p = from_screen(at, area, centre, k);
+                let near = self.find(at, reach, &to);
+                // A layer over the one in hand is taken straight away, without a click first.
+                if let (None, Some(Some(l)), false) = (near, self.over(p, reach as f64 / k), touch) { self.ask = Some(Ask::Take(l)); return false; }
+                let body = || self.inside(p).filter(|&c| !self.layers.is_empty() || self.is_whole(c)).map(Hold::Body);
+                let hold = near.or_else(body).unwrap_or(if touch { Hold::Page } else { Hold::Frame });
                 match hold {
                     Hold::Node(a) if !self.picked.contains(&a) => { if !shift { self.picked.clear(); } self.picked.insert(a); }
                     Hold::Side(a, _) if !(self.picked.contains(&a) && self.picked.contains(&self.neighbours(a).1)) => {
@@ -288,7 +389,7 @@ impl Editor {
                         let n = self.neighbours(a).1;
                         self.picked.extend([a, n]);
                     }
-                    Hold::Body(c) if !self.is_whole(c) => { if !shift { self.picked.clear(); } self.picked.extend((0..self.outline[c].len()).map(|i| (c, i))); }
+                    Hold::Body(c) if !self.is_whole(c) => { if !shift { self.picked.clear(); } let all = self.nodes_of(&self.together(c)); self.picked.extend(all); }
                     Hold::Frame if !shift => self.picked.clear(),
                     _ => {}
                 }
@@ -321,12 +422,12 @@ impl Editor {
                 Hold::Body(c) => {
                     if shift { if delta.x.abs() > delta.y.abs() { delta.y = 0.0 } else { delta.x = 0.0 } }
                     // Its box stops at the font's lines and at points standing still.
-                    let bx = d.before[c].bounds();
+                    let bx = outline::bounds(&self.together(c).iter().map(|&c| d.before[c].clone()).collect::<Outline>()).unwrap_or_default();
                     let near = |p: Point| self.snap(&d.before, p + delta, 7.0 / k, lines);
-                    let (a, b) = (near(Point::new(bx.x0, bx.y0)), near(Point::new(bx.x1, bx.y1)));
-                    let pick = |x: f64, y: f64| if x == 0.0 || (y != 0.0 && y.abs() < x.abs()) { y } else { x };
-                    let dd = KVec::new(pick(a.0.x, b.0.x), pick(a.0.y, b.0.y));
-                    guides = a.1.into_iter().chain(b.1).collect();
+                    let all = [Point::new(bx.x0, bx.y0), Point::new(bx.x1, bx.y1), bx.center()].map(near);
+                    let least = |f: fn(&KVec) -> f64| all.iter().map(|a| f(&a.0)).filter(|v| *v != 0.0).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0);
+                    let dd = KVec::new(least(|v| v.x), least(|v| v.y));
+                    guides = all.into_iter().filter(|a| (dd.x != 0.0 && a.0.x == dd.x) || (dd.y != 0.0 && a.0.y == dd.y)).flat_map(|a| a.1).collect();
                     let p = d.before[c].nodes[0].p;
                     delta = whole(p + delta + dd) - p;
                     self.outline = d.before.clone();
@@ -370,6 +471,14 @@ impl Editor {
                 }
             }
             if ui.input(|i| i.pointer.primary_down()) { self.drag = Some(d); }
+            else if let (Hold::Frame, Some(r)) = (d.hold, frame) {
+                // Layers all inside the frame come along with what was picked of the ones in hand.
+                let mut all: Vec<usize> = self.rest.iter().filter(|(_, o, _)| outline::bounds(o).is_some_and(|b| r.contains(to(Point::new(b.x0, b.y0))) && r.contains(to(Point::new(b.x1, b.y1))))).filter_map(|l| l.0).collect();
+                if !all.is_empty() && (self.picked.is_empty() || !self.layers.is_empty()) {
+                    if self.any_picked() { all.extend(&self.layers); }
+                    self.ask = Some(Ask::Several(all));
+                }
+            }
             ui.ctx().request_repaint();
         } else { self.drag = None; }
 
@@ -385,9 +494,23 @@ impl Editor {
                 }
                 Some(Hold::Side(a, _)) if !resp.double_clicked() => { if !shift { self.picked.clear(); } let n = self.neighbours(a).1; self.picked.extend([a, n]); }
                 None => {
-                    let c = self.inside(from_screen(at, area, centre, k));
+                    let p = from_screen(at, area, centre, k);
+                    let c = self.inside(p);
+                    // Letting go of a few points comes before letting go of the layer.
+                    let some = self.any_picked() && self.picked.len() < self.outline.iter().map(|c| c.len()).sum::<usize>();
                     if !shift { self.picked.clear(); }
-                    if let Some(c) = c.filter(|_| self.layer.is_some() || resp.double_clicked()) { self.picked.extend((0..self.outline[c].len()).map(|i| (c, i))); }
+                    match (self.over(p, reach as f64 / k), c) {
+                        (Some(Some(l)), _) if shift => self.ask = Some(Ask::Also(l)),
+                        (Some(l), _) => self.ask = Some(Ask::Only(l)),
+                        (None, Some(c)) if shift && self.layers.len() > 1 && self.is_whole(c) => self.ask = Some(Ask::Several(self.layers.iter().copied().filter(|l| *l != self.owner[c]).collect())),
+                        (None, Some(c)) => {
+                            let all = self.nodes_of(&self.together(c));
+                            self.picked.extend(all);
+                            if self.layers.len() > 1 && !shift { self.ask = Some(Ask::Only(Some(self.owner[c]))); }
+                        }
+                        (None, None) if !self.layers.is_empty() && !shift && !some => self.ask = Some(Ask::Only(None)),
+                        _ => {}
+                    }
                 }
                 _ => {}
             }
@@ -395,17 +518,25 @@ impl Editor {
         if resp.drag_started() { resp.request_focus(); }
 
         // Keys.
-        if resp.has_focus() {
-            ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, ..Default::default() }));
+        let (focus, typing) = (ui.memory(|m| m.focused()), ui.ctx().text_edit_focused());
+        if lines.keys && !typing {
+            if resp.has_focus() { ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, ..Default::default() })); }
             let (d, del, all, esc) = ui.input_mut(|i| {
                 let n = |k| i.num_presses(k) as f64;
                 let d = KVec::new(n(Key::ArrowRight) - n(Key::ArrowLeft), n(Key::ArrowUp) - n(Key::ArrowDown)) * if i.modifiers.shift { lines.leap } else { 1.0 };
                 (d, i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace), i.consume_key(egui::Modifiers::COMMAND, Key::A), i.key_pressed(Key::Escape))
             });
+            // A control that was tabbed to keeps the arrows and Escape.
+            let (d, esc) = if resp.has_focus() || focus.is_none() { (d, esc) } else { (KVec::ZERO, false) };
             if d != KVec::ZERO && self.any_picked() { let which = self.picked.clone(); self.move_nodes(&which, d); changed = true; }
-            if del && self.end == 1 { changed |= self.remove(); }
-            if all { self.pick_all(); }
-            if esc { self.picked.clear(); }
+            // A layer chosen with none of its points picked goes as a whole.
+            if del && self.end == 1 { if !self.any_picked() && !self.layers.is_empty() { self.pick_all(); } changed |= self.remove(); }
+            if all {
+                let every: Vec<usize> = self.rest.iter().filter_map(|r| r.0).chain(self.layers.iter().copied()).collect();
+                let full = self.picked.len() == self.outline.iter().map(|c| c.len()).sum::<usize>();
+                if full && !every.is_empty() { self.ask = Some(Ask::Several(every)); } else { self.pick_all(); }
+            }
+            if esc { if !self.any_picked() && !self.layers.is_empty() { self.ask = Some(Ask::Only(None)); } self.picked.clear(); }
         }
         self.view = self.view.map(|_| (centre, k));
 
@@ -430,6 +561,16 @@ impl Editor {
         let page = gutenberg_core::kurbo::Affine::new([k, 0.0, 0.0, -k, o.x as f64, o.y as f64]);
         draw::fill(&p, area, &(page * outline::path(&lines.under)), b.ink.gamma_multiply(0.18));
         draw::fill(&p, area, &(page * outline::path(&self.outline)), if lines.cuts { b.red.gamma_multiply(0.16) } else { b.ink.gamma_multiply(if lines.under.is_empty() { 0.2 } else { 0.07 }) });
+        // The other shapes, quieter; the one a click would take, less so.
+        let hot = resp.hover_pos().filter(|h| !touch && self.drag.is_none() && self.find(*h, reach, &to).is_none()).and_then(|h| self.over(from_screen(h, area, centre, k), reach as f64 / k));
+        for (l, o, mode) in &self.rest {
+            let ink = if matches!(mode, Mode::Add | Mode::Guide) { b.ink } else { b.red };
+            let pen = if hot == Some(*l) { Stroke::new(2.0, b.red) } else { Stroke::new(1.0, ink.gamma_multiply(0.5)) };
+            for c in o { for i in 0..c.len() {
+                let s = c.seg(i);
+                if c.is_line(i) { p.line_segment([to(s.p0), to(s.p3)], pen); } else { p.add(egui::epaint::CubicBezierShape::from_points_stroke([to(s.p0), to(s.p1), to(s.p2), to(s.p3)], false, Color32::TRANSPARENT, pen)); }
+            } }
+        }
         let hover = resp.hover_pos().filter(|_| !touch && self.drag.is_none()).and_then(|h| self.find(h, reach, &to));
         for (c, con) in self.outline.iter().enumerate() {
             for i in 0..con.len() {
@@ -479,6 +620,18 @@ impl Editor {
         self.picked.iter().flat_map(|&a| { let (p, n) = self.neighbours(a); [p, a, n] }).collect()
     }
 
+    /// The layer, or the drawing, that is over what is in hand here. A guide is only its line.
+    fn over(&self, p: Point, reach: f64) -> Option<Option<usize>> {
+        use gutenberg_core::kurbo::Shape;
+        let mine = self.inside(p).map(|c| if self.layers.is_empty() { None } else { Some(self.owner[c]) });
+        self.rest.iter().rev().find(|(l, o, mode)| {
+            // None sorts before every layer, as the drawing is under them all.
+            if mine.is_some_and(|m| m > *l) { return false; }
+            if *mode == Mode::Guide { return o.iter().any(|c| (0..c.len()).any(|i| c.seg(i).nearest(p, 0.1).distance_sq < reach * reach)); }
+            outline::path(o).winding(p) != 0
+        }).map(|l| l.0)
+    }
+
     fn is_whole(&self, c: usize) -> bool { (0..self.outline[c].len()).all(|i| self.picked.contains(&(c, i))) }
 
     /// The smallest contour around a place.
@@ -510,7 +663,8 @@ impl Editor {
     /// To the font's lines, and to points standing still.
     fn snap(&self, before: &Outline, p: Point, near: f64, lines: &Lines) -> (KVec, Vec<(Point, Point)>) {
         if !lines.snap { return (KVec::ZERO, vec![]); }
-        let still = before.iter().enumerate().flat_map(|(c, o)| o.nodes.iter().enumerate().map(move |(i, n)| ((c, i), n.p))).filter(|(a, _)| !self.picked.contains(a)).map(|(_, p)| p);
+        let still = before.iter().enumerate().flat_map(|(c, o)| o.nodes.iter().enumerate().map(move |(i, n)| ((c, i), n.p))).filter(|(a, _)| !self.picked.contains(a)).map(|(_, p)| p)
+            .chain(self.rest.iter().flat_map(|r| r.1.iter().flat_map(|c| c.nodes.iter().map(|n| n.p)).chain(outline::bounds(&r.1).map(|b| b.center()))));
         let (mut dx, mut dy): (Option<(f64, Point)>, Option<(f64, Point)>) = (None, None);
         let closer = |old: Option<(f64, Point)>, d: f64| d.abs() < near && old.is_none_or(|o| d.abs() < o.0.abs());
         for s in still {
@@ -551,8 +705,8 @@ mod tests {
     use gutenberg_core::kurbo::{Circle, Shape};
 
     fn round() -> Editor {
-        let mut e = Editor::new('o', 1, None);
-        e.load(outline::from_path(&Circle::new((0.0, 0.0), 100.0).to_path(0.1)));
+        let mut e = Editor::new('o', 1, vec![]);
+        e.load(outline::from_path(&Circle::new((0.0, 0.0), 100.0).to_path(0.1)), vec![0]);
         e
     }
     fn area(e: &Editor) -> f64 { e.outline.iter().map(|c| c.area()).sum() }
@@ -607,11 +761,68 @@ mod tests {
     }
 
     #[test]
-    fn removing_everything_leaves_something() {
+    fn a_shape_goes_with_its_last_points() {
         let mut e = round();
-        e.picked = (0..e.outline[0].len()).map(|i| (0, i)).collect();
-        e.remove();
-        assert_eq!(e.outline.len(), 1);
-        assert!(e.outline[0].len() >= 2);
+        e.pick_all();
+        assert!(e.remove() && e.outline.is_empty());
+        assert!(!e.remove());
+        // A box can lose one corner; with two gone there is nothing left between the others.
+        for (gone, left) in [(1, 1), (2, 0)] {
+            let mut e = boxes(&[(0.0, 0.0, 100.0, 100.0)]);
+            e.picked = (0..gone).map(|i| (0, i)).collect();
+            assert!(e.remove());
+            assert_eq!(e.outline.len(), left);
+        }
+        // One of two layers goes, and the other stays the other.
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 100.0), (200.0, 0.0, 300.0, 100.0)]);
+        e.picked = (0..4).map(|i| (0, i)).collect();
+        assert!(e.remove());
+        assert_eq!(e.parts().iter().map(|p| (p.0, p.1.len())).collect::<Vec<_>>(), [(0, 0), (1, 1)]);
+    }
+
+    fn boxes(all: &[(f64, f64, f64, f64)]) -> Editor {
+        let mut e = Editor::new('o', 1, (0..all.len()).collect());
+        e.load(all.iter().flat_map(|b| outline::from_path(&KRect::new(b.0, b.1, b.2, b.3).to_path(0.1))).collect(), (0..all.len()).collect());
+        e
+    }
+    fn box_of(e: &Editor, c: usize) -> (f64, f64, f64, f64) { let b = e.outline[c].bounds(); (b.x0, b.y0, b.x1, b.y1) }
+
+    #[test]
+    fn shapes_line_up_with_each_other_or_with_the_letter() {
+        let two = || { let mut e = boxes(&[(0.0, 0.0, 100.0, 100.0), (200.0, 40.0, 260.0, 300.0)]); e.pick_all(); e };
+        for (how, first, second) in [(Align::Left, 0.0, 0.0), (Align::Centre, 80.0, 100.0), (Align::Right, 160.0, 200.0)] {
+            let mut e = two();
+            assert!(e.align(how, 700.0, (0.0, 600.0)));
+            assert_eq!((box_of(&e, 0).0, box_of(&e, 1).0), (first, second), "{how:?}");
+        }
+        for (how, first, second) in [(Align::Bottom, 0.0, 0.0), (Align::Middle, 100.0, 20.0), (Align::Top, 200.0, 40.0)] {
+            let mut e = two();
+            assert!(e.align(how, 700.0, (0.0, 600.0)));
+            assert_eq!((box_of(&e, 0).1, box_of(&e, 1).1), (first, second), "{how:?}");
+        }
+        // Alone: by its space, or by the other shapes, and by the font's lines.
+        let mut e = boxes(&[(10.0, 10.0, 110.0, 110.0)]);
+        e.pick_all();
+        assert!(e.align(Align::Centre, 700.0, (0.0, 600.0)) && e.align(Align::Top, 700.0, (0.0, 600.0)));
+        assert_eq!(box_of(&e, 0), (250.0, 600.0, 350.0, 700.0));
+        e.rest = vec![(None, outline::from_path(&KRect::new(300.0, 0.0, 500.0, 50.0).to_path(0.1)), Mode::Add)];
+        assert!(e.align(Align::Right, 700.0, (0.0, 600.0)));
+        assert_eq!(box_of(&e, 0).2, 500.0);
+        // Points of one shape line up as points.
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 100.0)]);
+        e.picked = [(0, 0), (0, 2)].into();
+        assert!(e.align(Align::Left, 700.0, (0.0, 600.0)));
+        assert_eq!(e.node((0, 0)).x, e.node((0, 2)).x);
+    }
+
+    #[test]
+    fn three_get_as_much_room_between_them() {
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 50.0), (110.0, 0.0, 130.0, 50.0), (270.0, 0.0, 300.0, 50.0)]);
+        e.pick_all();
+        assert!(e.space_out(true));
+        assert_eq!((box_of(&e, 0).0, box_of(&e, 1).0, box_of(&e, 2).0), (0.0, 175.0, 270.0));
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 50.0), (110.0, 0.0, 130.0, 50.0)]);
+        e.pick_all();
+        assert!(!e.space_out(true));
     }
 }

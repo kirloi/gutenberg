@@ -9,7 +9,7 @@ use crate::sketch::{Drawing, Drawings};
 use crate::weight::{self, median, weigh, Metrics, Recipe, Trim, HEAVY, SAME, THIN};
 use kurbo::{Affine, BezPath, Point, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const UPM: f64 = 1000.0;
 const CAP: f64 = 700.0;
@@ -58,6 +58,8 @@ pub struct Project {
     pub heavy_fixes: BTreeMap<char, Fix>,
     /// Shapes on top of a letter's drawing, from the bottom up.
     pub layers: BTreeMap<char, Vec<Layer>>,
+    /// Letters whose drawing is put away, so that only their layers count.
+    pub bare: BTreeSet<char>,
     pub serifs: Serifs,
     pub traps: Traps,
     /// Letters that leave a detail out.
@@ -90,7 +92,8 @@ pub fn clean_weights(w: &[u16]) -> Vec<u16> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Mode { Add, Cut, Cross, /// Only to look at: a guide to draw by.
+pub enum Mode { Add, Cut, Cross, /// What is in one or the other, and not in both.
+    Except, /// Only to look at: a guide to draw by.
     Guide }
 
 /// One shape of a letter, in font units, over the Regular.
@@ -132,7 +135,7 @@ impl Default for Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
             thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
-            layers: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            layers: BTreeMap::new(), bare: BTreeSet::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(),
         }
     }
@@ -167,6 +170,42 @@ impl Project {
         let (a, b) = (self.thin_fixes.remove(&c).is_some(), self.heavy_fixes.remove(&c).is_some());
         edited || a || b
     }
+    /// Takes a letter's drawing away for good. One made from numbers can only be put away.
+    pub fn drop_drawing(&mut self, c: char) {
+        self.letters.remove(&c);
+        self.forget_points(c);
+        if self.blocks.is_some() { self.bare.insert(c); } else { self.bare.remove(&c); }
+    }
+
+    /// Takes the drawing apart: each outside a layer, and each hole one that cuts, under the layers there were.
+    pub fn split(&mut self, c: char, drawing: &[Contour]) {
+        let mut all: Vec<&Contour> = drawing.iter().collect();
+        // A hole is smaller than what it is in, and an island smaller than its hole.
+        all.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
+        let (mut shapes, mut holes) = (0, 0);
+        let new: Vec<Layer> = all.into_iter().map(|k| {
+            let hole = k.area() < 0.0;
+            let n = if hole { &mut holes } else { &mut shapes };
+            *n += 1;
+            let name = if hole { "Hole" } else { "Shape" };
+            Layer { name: if *n == 1 { name.into() } else { format!("{name} {n}") }, path: if hole { k.reversed().path() } else { k.path() }.to_svg(), mode: if hole { Mode::Cut } else { Mode::Add }, on: true }
+        }).collect();
+        self.layers.entry(c).or_default().splice(0..0, new);
+        self.bare.insert(c);
+    }
+
+    /// Makes the drawing and the layers seen on it one drawing. Guides and hidden layers stay as they are.
+    pub fn flatten(&mut self, c: char, drawing: &[Contour]) {
+        let Some(layers) = self.layers.get_mut(&c) else { return };
+        let start = if self.bare.contains(&c) { vec![] } else { drawing.to_vec() };
+        let o = stack(start, layers, &mut vec![]);
+        if o.is_empty() { return; }
+        layers.retain(|l| !l.on || l.mode == Mode::Guide);
+        if layers.is_empty() { self.layers.remove(&c); }
+        self.bare.remove(&c);
+        self.edits.insert(c, outline::path(&o).to_svg());
+    }
+
     /// Nothing drawn and nothing to make letters from: only what was decided about the family.
     pub fn is_blank(&self) -> bool { self.letters.is_empty() && self.edits.is_empty() && self.layers.is_empty() && self.blocks.is_none() }
     pub fn save(&self) -> String { serde_json::to_string_pretty(self).expect("plain data") }
@@ -239,6 +278,7 @@ impl Family {
             if !project.layers.get(&c).is_some_and(|l| l.iter().any(|l| l.on && l.mode != Mode::Guide)) { own.insert(c, all); }
         }
         let drawn = regular.clone();
+        for c in &project.bare { regular.remove(c); own.remove(c); }
         for (c, layers) in &project.layers {
             let start = regular.remove(c).unwrap_or_default();
             let o = stack(start, layers, &mut notes);
@@ -267,7 +307,7 @@ impl Family {
         for (&ch, o) in &regular {
             let kept = before.and_then(|(p, f)| {
                 let q = project;
-                let same = p.edits.get(&ch) == q.edits.get(&ch) && p.layers.get(&ch) == q.layers.get(&ch) && p.thin_trims.get(&ch) == q.thin_trims.get(&ch) && p.heavy_trims.get(&ch) == q.heavy_trims.get(&ch)
+                let same = p.bare.contains(&ch) == q.bare.contains(&ch) && p.edits.get(&ch) == q.edits.get(&ch) && p.layers.get(&ch) == q.layers.get(&ch) && p.thin_trims.get(&ch) == q.thin_trims.get(&ch) && p.heavy_trims.get(&ch) == q.heavy_trims.get(&ch)
                     && p.thin_fixes.get(&ch) == q.thin_fixes.get(&ch) && p.heavy_fixes.get(&ch) == q.heavy_fixes.get(&ch);
                 // Letters with a note are built again, so that the note is too.
                 let quiet = !q.thin_fixes.contains_key(&ch) && !q.heavy_fixes.contains_key(&ch);
@@ -349,6 +389,20 @@ fn resize(ch: char, o: &Outline, m: &Metrics, width: f64, contrast: f64) -> Outl
     o
 }
 
+/// The number Sketch has for it.
+fn number(m: Mode) -> i64 { match m { Mode::Add | Mode::Guide => 0, Mode::Cut => 1, Mode::Cross => 2, Mode::Except => 3 } }
+
+/// Several shapes made into one, each put on what the ones before it came to.
+pub fn merge(shapes: &[Outline], mode: Mode) -> Outline {
+    let Some((first, rest)) = shapes.split_first() else { return vec![] };
+    let all = rest.iter().fold(outline::path(first), |now, s| {
+        let s = outline::path(s);
+        // Nothing with something: there is nothing to work out.
+        if now.elements().is_empty() { if matches!(mode, Mode::Cut | Mode::Cross) { now } else { s } } else if s.elements().is_empty() { if mode == Mode::Cross { s } else { now } } else { crate::sketch::combine(&now, &s, number(mode), &mut vec![]) }
+    });
+    outline::tidy(&outline::from_path(&all), CAP)
+}
+
 /// A letter's shapes, one over the other.
 fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline {
     let mut now = outline::path(&start);
@@ -356,8 +410,7 @@ fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline {
     for l in layers.iter().filter(|l| l.on && l.mode != Mode::Guide) {
         let p = outline::path(&outline::tidy(&l.outline(), CAP));
         if p.elements().is_empty() { continue; }
-        let op = match l.mode { Mode::Add => 0, Mode::Cut => 1, _ => 2 };
-        now = if now.elements().is_empty() { if l.mode == Mode::Add { p } else { now } } else { crate::sketch::combine(&now, &p, op, notes) };
+        now = if now.elements().is_empty() { if matches!(l.mode, Mode::Add | Mode::Except) { p } else { now } } else { crate::sketch::combine(&now, &p, number(l.mode), notes) };
         any = true;
     }
     if any { outline::tidy(&outline::from_path(&now), CAP) } else { start }

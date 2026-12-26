@@ -63,17 +63,18 @@ pub fn to_screen(origin: Vec2, size: f32) -> Affine {
 
 /// The app's own symbols, on a 24 by 24 grid, drawn as lines.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Icon { Letters, Weight, Export, Folder, Undo, Redo, Save, Points, Kern, Arrow, Box, Oval, Triangle, Pill, Eye, Hidden, Cut, Cross, Guide, Serif, Trap, Blocks, Pen, Hand, Measure, Plus, Minus, Fit, Settings, Left, Right, Smooth, Curve, AddPoint, LosePoint, FlipAcross, FlipDown, Search, Close, Page, Check, New }
+pub enum Icon { Letters, Weight, Export, Folder, Undo, Redo, Save, Points, Kern, Arrow, Box, Oval, Triangle, Pill, Eye, Hidden, Cut, Cross, Guide, Serif, Trap, Blocks, Pen, Hand, Measure, Plus, Minus, Fit, Settings, Left, Right, Smooth, Curve, AddPoint, LosePoint, FlipAcross, FlipDown, Search, Close, Page, Check, New, Join, Except, AlignLeft, AlignCentre, AlignRight, AlignTop, AlignMiddle, AlignBottom, SpaceAcross, SpaceDown }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 42] = [Icon::Letters, Icon::Weight, Icon::Export, Icon::Folder, Icon::Undo, Icon::Redo, Icon::Save, Icon::Points, Icon::Kern, Icon::Arrow, Icon::Box, Icon::Oval, Icon::Triangle, Icon::Pill, Icon::Eye, Icon::Hidden, Icon::Cut, Icon::Cross, Icon::Guide, Icon::Serif, Icon::Trap, Icon::Blocks, Icon::Pen, Icon::Hand, Icon::Measure, Icon::Plus, Icon::Minus, Icon::Fit, Icon::Settings, Icon::Left, Icon::Right, Icon::Smooth, Icon::Curve, Icon::AddPoint, Icon::LosePoint, Icon::FlipAcross, Icon::FlipDown, Icon::Search, Icon::Close, Icon::Page, Icon::Check, Icon::New];
+    pub const ALL: [Icon; 52] = [Icon::Letters, Icon::Weight, Icon::Export, Icon::Folder, Icon::Undo, Icon::Redo, Icon::Save, Icon::Points, Icon::Kern, Icon::Arrow, Icon::Box, Icon::Oval, Icon::Triangle, Icon::Pill, Icon::Eye, Icon::Hidden, Icon::Cut, Icon::Cross, Icon::Guide, Icon::Serif, Icon::Trap, Icon::Blocks, Icon::Pen, Icon::Hand, Icon::Measure, Icon::Plus, Icon::Minus, Icon::Fit, Icon::Settings, Icon::Left, Icon::Right, Icon::Smooth, Icon::Curve, Icon::AddPoint, Icon::LosePoint, Icon::FlipAcross, Icon::FlipDown, Icon::Search, Icon::Close, Icon::Page, Icon::Check, Icon::New, Icon::Join, Icon::Except, Icon::AlignLeft, Icon::AlignCentre, Icon::AlignRight, Icon::AlignTop, Icon::AlignMiddle, Icon::AlignBottom, Icon::SpaceAcross, Icon::SpaceDown];
 
     /// How round its corners are. Points of arrows and letters stay points, with only the line's own round end.
     fn round(self) -> f64 {
         match self {
             Icon::Kern | Icon::Export | Icon::Save | Icon::Undo | Icon::Redo | Icon::Left | Icon::Right | Icon::Check | Icon::Close | Icon::Plus | Icon::Minus => 0.0,
             Icon::Arrow | Icon::Serif | Icon::Trap | Icon::Points | Icon::AddPoint | Icon::LosePoint | Icon::FlipAcross | Icon::FlipDown | Icon::Pen => 1.6,
+            Icon::AlignLeft | Icon::AlignCentre | Icon::AlignRight | Icon::AlignTop | Icon::AlignMiddle | Icon::AlignBottom | Icon::SpaceAcross | Icon::SpaceDown => 1.6,
             _ => 2.4,
         }
     }
@@ -96,7 +97,17 @@ impl Icon {
             Icon::Eye => "M2.5 12 C6 5.5 18 5.5 21.5 12 C18 18.5 6 18.5 2.5 12 Z M9.3 12 A2.7 2.7 0 1 0 14.7 12 A2.7 2.7 0 1 0 9.3 12",
             Icon::Hidden => "M2.5 10 C6 16.5 18 16.5 21.5 10 M6 14 L4 17 M12 15 V18.5 M18 14 L20 17",
             Icon::Cut => "M4 4 H15 V9 H9 V15 H4 Z M9 9 H20 V20 H9 V15",
-            Icon::Cross => "M4 4 H15 V15 H4 Z M9 9 H20 V20 H9 Z",
+            Icon::Cross => "M9 9 H15 V15 H9 Z M4 12.5 V4 H12.5 M20 11.5 V20 H11.5",
+            Icon::Join => "M4 4 H15 V9 H20 V20 H9 V15 H4 Z",
+            Icon::Except => "M4 4 H15 V15 H4 Z M9 9 H20 V20 H9 Z",
+            Icon::AlignLeft => "M4 3 V21 M8 5.5 H20 V10 H8 Z M8 14 H15 V18.5 H8 Z",
+            Icon::AlignCentre => "M12 3 V5.5 M12 10 V14 M12 18.5 V21 M4 5.5 H20 V10 H4 Z M7.5 14 H16.5 V18.5 H7.5 Z",
+            Icon::AlignRight => "M20 3 V21 M4 5.5 H16 V10 H4 Z M9 14 H16 V18.5 H9 Z",
+            Icon::AlignTop => "M3 4 H21 M5.5 8 V20 H10 V8 Z M14 8 V15 H18.5 V8 Z",
+            Icon::AlignMiddle => "M3 12 H5.5 M10 12 H14 M18.5 12 H21 M5.5 4 V20 H10 V4 Z M14 7.5 V16.5 H18.5 V7.5 Z",
+            Icon::AlignBottom => "M3 20 H21 M5.5 4 V16 H10 V4 Z M14 9 V16 H18.5 V9 Z",
+            Icon::SpaceAcross => "M4 4 V20 M20 4 V20 M9.5 7.5 H14.5 V16.5 H9.5 Z",
+            Icon::SpaceDown => "M4 4 H20 M4 20 H20 M7.5 9.5 V14.5 H16.5 V9.5 Z",
             Icon::Guide => "M4 4 H8 M12 4 H16 M20 4 V8 M20 12 V16 M20 20 H16 M12 20 H8 M4 20 V16 M4 12 V8",
             Icon::Serif => "M5 4 H19 V7 H14 V17 H19 V20 H5 V17 H10 V7 H5 Z",
             Icon::Trap => "M3.5 20 V4 H8.5 V12 L11 12 C11 8 12.5 5 15.5 5 C19 5 20.5 7.5 20.5 11 V20 H15.5 V12.5 C15.5 9.5 13 10.5 12.5 13 L11.5 16 H8.5 V20 Z",

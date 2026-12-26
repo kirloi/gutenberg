@@ -69,7 +69,7 @@ pub enum Over { Settings(Pane), Family }
 const KEYS: [(&str, &[(&str, &str)]); 4] = [
     ("Files", &[("New family", "Ctrl N"), ("Open", "Ctrl O"), ("Save the project", "Ctrl S"), ("Export", "Ctrl E"), ("Settings", "Ctrl ,"), ("Undo, redo", "Ctrl Z, Ctrl Shift Z")]),
     ("Tools", &[("Select", "V"), ("Hand", "H, or hold Space"), ("Pen", "P"), ("Box", "R"), ("Oval", "O"), ("Triangle", "T"), ("Pill", "L"), ("Measure", "M"), ("See the whole letter", "F")]),
-    ("Points", &[("Move by 1, or further", "Arrows, Shift"), ("Keep a move straight", "Shift"), ("Break a smooth point", "Alt"), ("Pick everything", "Ctrl A"), ("Remove", "Delete"), ("Let go", "Esc")]),
+    ("Points", &[("Move by 1, or further", "Arrows, Shift"), ("Keep a move straight", "Shift"), ("Break a smooth point", "Alt"), ("Pick everything, then every layer", "Ctrl A"), ("One more shape", "Shift click"), ("Remove points or whole shapes", "Delete, Backspace"), ("Let go", "Esc")]),
     ("Kerning", &[("From gap to gap", "← →"), ("Through the weights", "↑ ↓"), ("Kern by 10", "Alt ← →"), ("Kern by 1", "Alt Shift ← →")]),
 ];
 

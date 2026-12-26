@@ -191,10 +191,12 @@ impl App {
         }
         if ui.input(|i| i.key_pressed(Key::Escape)) { if self.pen.is_empty() && self.begun.is_none() && self.gauge.is_none() { self.tool = Tool::Select; } self.pen = Path::default(); self.begun = None; self.gauge = None; }
         let Some((path, name)) = made else { return false };
-        let view = std::mem::replace(e, Editor::new(self.letter, 1, None));
+        let view = std::mem::replace(e, Editor::new(self.letter, 1, vec![]));
         self.add_layer(path.to_svg(), name);
-        let mut n = Editor::new(self.letter, 1, self.layer).see_as(Some(view));
-        n.load(outline::from_path(&path));
+        let mut n = Editor::new(self.letter, 1, self.chosen.clone()).see_as(Some(view));
+        let o = outline::from_path(&path);
+        let owner = vec![self.chosen[0]; o.len()];
+        n.load(o, owner);
         n.pick_all();
         self.editor = Some(n);
         true

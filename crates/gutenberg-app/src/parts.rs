@@ -225,6 +225,30 @@ pub fn number(ui: &mut Ui, title: &str, v: &mut f64, width: f32) -> bool {
     (*v - before).abs() > 1e-9
 }
 
+/// A symbol alone, in a row that fills the width.
+pub fn icon_cell(ui: &mut Ui, icon: Icon, title: &str, on: bool, width: f32) -> bool {
+    let b = brand(ui);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 30.0), if on { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, on, title));
+    ui.painter().rect_filled(r, ROUND, if on && resp.hovered() { b.tile_hover } else { b.tile });
+    draw::icon(ui.painter(), r.center(), 17.0, icon, if on { b.ink } else { b.ink.gamma_multiply(0.3) });
+    focus(ui, r, &resp);
+    if on { resp.on_hover_text(title).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() } else { resp.on_hover_text(title); false }
+}
+
+/// A symbol over its name, as one of a row.
+pub fn icon_tile(ui: &mut Ui, icon: Icon, title: &str, on: bool, width: f32) -> Response {
+    let b = brand(ui);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, title));
+    ui.painter().rect_filled(r, ROUND, if on { b.ink } else if resp.hovered() { b.tile_hover } else { b.tile });
+    let ink = if on { b.on_ink } else { b.ink };
+    draw::icon(ui.painter(), pos2(r.center().x, r.top() + 18.0), 18.0, icon, ink);
+    ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, title, medium(11.0), ink);
+    focus(ui, r, &resp);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A name in a list, with room for an eye at its end.
 pub fn list_row(ui: &mut Ui, icon: Icon, title: &str, on: bool, eye: Option<&mut bool>) -> Response {
     let b = brand(ui);

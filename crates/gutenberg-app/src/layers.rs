@@ -2,7 +2,7 @@
 
 use crate::app::{percent, scroll, signed, weight_name, App, Tab};
 use crate::draw::{self, Icon};
-use crate::edit::{Editor, Lines};
+use crate::edit::{Align, Ask, Editor, Lines};
 use crate::parts::*;
 use crate::theme::{brand, medium};
 use crate::tools::Tool;
@@ -16,9 +16,12 @@ use gutenberg_core::{family, names, outline, Blocks, Layer, Metrics, Mode, Serif
 /// What a layer was drawn as, for as long as it keeps the name; or what it does, when it isn't just added.
 fn shape_of(l: &Layer) -> Icon {
     if l.mode != Mode::Add { return icon_of(l.mode); }
-    match l.name.split(' ').next() { Some("Oval") => Icon::Oval, Some("Triangle") => Icon::Triangle, Some("Pill") => Icon::Pill, Some("Path") => Icon::Pen, _ => Icon::Box }
+    match l.name.split(' ').next() { Some("Oval") => Icon::Oval, Some("Triangle") => Icon::Triangle, Some("Pill") => Icon::Pill, Some("Path") => Icon::Pen, Some("Shape") => Icon::Points, _ => Icon::Box }
 }
-fn icon_of(m: Mode) -> Icon { match m { Mode::Add => Icon::Box, Mode::Cut => Icon::Cut, Mode::Cross => Icon::Cross, Mode::Guide => Icon::Guide } }
+fn icon_of(m: Mode) -> Icon { match m { Mode::Add => Icon::Join, Mode::Cut => Icon::Cut, Mode::Cross => Icon::Cross, Mode::Except => Icon::Except, Mode::Guide => Icon::Guide } }
+
+/// What shapes can do to each other. The same names for a layer over others and for several made into one.
+const WAYS: [(Mode, &str); 4] = [(Mode::Add, "Add"), (Mode::Cut, "Cut"), (Mode::Cross, "Cross"), (Mode::Except, "Except")];
 
 const H: f32 = 34.0;
 fn whole(v: f64) -> String { format!("{v:.0}") }
@@ -69,6 +72,24 @@ fn trap_controls(ui: &mut Ui, t: &mut Traps) {
     choice(ui, &mut t.slanted, &[(true, "All joins"), (false, "Only on curves")]);
 }
 
+/// Lining up what is picked, and giving three or more as much room between them.
+fn align_row(ui: &mut Ui, e: &mut Editor, top: f64, space: (f64, f64)) -> bool {
+    let things = e.things();
+    if things == 0 { return false; }
+    let mut hit = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let w = (ui.available_width() - 28.0) / 8.0;
+        for (icon, name, how) in [(Icon::AlignLeft, "Align left", Align::Left), (Icon::AlignCentre, "Align centres", Align::Centre), (Icon::AlignRight, "Align right", Align::Right), (Icon::AlignTop, "Align tops", Align::Top), (Icon::AlignMiddle, "Align middles", Align::Middle), (Icon::AlignBottom, "Align bottoms", Align::Bottom)] {
+            if icon_cell(ui, icon, name, true, w) { hit |= e.align(how, top, space); }
+        }
+        for (icon, name, across) in [(Icon::SpaceAcross, "Space out across", true), (Icon::SpaceDown, "Space out down", false)] {
+            if icon_cell(ui, icon, name, things > 2, w) { hit |= e.space_out(across); }
+        }
+    });
+    hit
+}
+
 impl App {
     /// The layers of the letter, the top one first: what is put on the finished letter, then shapes, then the drawing.
     pub fn layer_list(&mut self, ui: &mut Ui) {
@@ -83,24 +104,66 @@ impl App {
             *out = !seen;
         }
         if off == Default::default() { self.project.without.remove(&c); } else { self.project.without.insert(c, off); }
-        let mut pick = None;
+        let mut ask = None;
+        let mut order = None;
+        let (more, touch) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.has_touch_screen()));
         if let Some(all) = self.project.layers.get_mut(&c) {
+            let (n, top, tall) = (all.len(), ui.cursor().top(), 32.0);
             for (i, l) in all.iter_mut().enumerate().rev() {
-                if list_row(ui, shape_of(l), &l.name, self.layer == Some(i), Some(&mut l.on)).clicked() { pick = Some(Some(i)); }
+                let on = self.chosen.contains(&i);
+                let mut row = list_row(ui, shape_of(l), &l.name, on, Some(&mut l.on));
+                // A finger that stays on it does what Shift does.
+                let more = more || row.long_touched();
+                if row.clicked() || row.long_touched() { ask = Some(if !more { Ask::Only(Some(i)) } else if on { Ask::Several(self.chosen.iter().copied().filter(|k| *k != i).collect()) } else { Ask::Also(i) }); }
+                // Pulled up or down it takes another place. With a finger the list scrolls instead.
+                if touch { continue; }
+                row = row.interact(Sense::click_and_drag());
+                let Some(p) = row.interact_pointer_pos().filter(|_| row.dragged() || row.drag_stopped()) else { continue };
+                let slot = ((p.y - top) / tall).round().clamp(0.0, n as f32);
+                ui.painter().hline(row.rect.x_range(), top + slot * tall - 1.0, Stroke::new(2.0, brand(ui).red));
+                if row.drag_stopped() { let to = n - slot as usize; order = Some((i, if to > i { to - 1 } else { to })); }
             }
+            if let Some((from, to)) = order { let l = all.remove(from); all.insert(to, l); self.chosen = vec![to]; }
         }
-        let title = match (&self.family, self.project.blocks) { (Some(f), Some(_)) if !self.project.letters.contains_key(&c) && !self.project.edits.contains_key(&c) && f.drawn.contains_key(&c) => "Blocks", (Some(f), _) if f.drawn.contains_key(&c) => "Drawing", _ => "" };
-        if title.is_empty() { if self.project.layers.get(&c).is_none_or(Vec::is_empty) { note(ui, "Nothing here yet. Take the pen, a box or an oval."); } }
-        else if list_row(ui, if title == "Blocks" { Icon::Blocks } else { Icon::Points }, title, self.layer.is_none(), None).clicked() { pick = Some(None); }
-        if let Some(p) = pick { self.layer = p; self.take_tool(Tool::Select); self.weight = 400.0; }
+        let has = self.project.letters.contains_key(&c) || self.project.edits.contains_key(&c);
+        if has || self.family.as_ref().is_some_and(|f| f.drawn.contains_key(&c)) {
+            let mut seen = !self.project.bare.contains(&c);
+            let was = seen;
+            if list_row(ui, if has { Icon::Points } else { Icon::Blocks }, if has { "Drawing" } else { "Blocks" }, self.chosen.is_empty() && seen, Some(&mut seen)).clicked() { ask = Some(Ask::Only(None)); seen = true; }
+            if seen != was { if seen { self.project.bare.remove(&c); } else { self.project.bare.insert(c); } }
+        } else if self.project.layers.get(&c).is_none_or(Vec::is_empty) { note(ui, "Nothing here yet. Take the pen, a box or an oval."); }
+        if let Some(a) = ask { self.answer(a); self.take_tool(Tool::Select); self.weight = 400.0; }
         ui.spacing_mut().item_spacing.y = 8.0;
+    }
+
+    /// Takes the layers in hand that were asked for.
+    fn answer(&mut self, a: Ask) {
+        match a {
+            Ask::Only(l) => self.chosen = l.into_iter().collect(),
+            Ask::Take(l) => self.chosen = vec![l],
+            Ask::Also(l) => self.chosen.push(l),
+            Ask::Several(all) => self.chosen = all,
+        }
+        self.chosen.sort_unstable();
+        self.chosen.dedup();
+    }
+
+    /// Makes the layers in hand one, in the place and with the name of the lowest.
+    fn combine(&mut self, mode: Mode) {
+        let Some(all) = self.project.layers.get_mut(&self.letter) else { return };
+        let made = family::merge(&self.chosen.iter().map(|&i| outline::tidy(&all[i].outline(), 1000.0)).collect::<Vec<_>>(), mode);
+        if made.is_empty() { self.message = Some("Nothing would be left of these. Lay them over each other first.".into()); return; }
+        all[self.chosen[0]].path = outline::path(&made).to_svg();
+        for &i in self.chosen[1..].iter().rev() { all.remove(i); }
+        self.chosen.truncate(1);
+        self.editor = None;
     }
 
     pub fn add_layer(&mut self, path: String, name: &str) {
         let all = self.project.layers.entry(self.letter).or_default();
         let n = all.iter().filter(|l| l.name.starts_with(name)).count();
         all.push(Layer { name: if n == 0 { name.into() } else { format!("{name} {}", n + 1) }, path, mode: Mode::Add, on: true });
-        self.layer = Some(all.len() - 1);
+        self.chosen = vec![all.len() - 1];
         self.take_tool(Tool::Select);
         self.editor = None;
     }
@@ -112,8 +175,9 @@ impl App {
         let m = self.family.as_ref().map_or(Metrics::default(), |f| f.metrics);
         let layers = self.project.layers.get(&c).map_or(0, Vec::len);
         // Layers belong to the Regular. In another weight there is only the result.
-        if self.layer.is_some_and(|i| i >= layers || self.weight != 400.0) { self.layer = None; }
-        if g.is_none() { self.weight = 400.0; if self.layer.is_none() && layers > 0 { self.layer = Some(layers - 1); } }
+        if g.is_none() { self.weight = 400.0; }
+        if self.weight != 400.0 { self.chosen.clear(); }
+        self.chosen.retain(|&i| i < layers);
         let built = g.as_ref().is_some_and(|g| g.built);
         let end = [200.0, 400.0, 900.0].iter().position(|w| *w == self.weight).filter(|_| !built);
         let (mut changed, mut weight, mut letter, mut forget) = (false, None, None, false);
@@ -128,26 +192,46 @@ impl App {
             (Some(g), Some(e)) if dressed && (e != 1 || same_size) => outline::map(&g.masters[e].outline, |p| Point::new(p.x - g.shift[e], p.y)),
             _ => ghost.as_ref().map(|s| s.outline.clone()).unwrap_or_default(),
         };
-        let mode = self.layer.and_then(|i| self.project.layers.get(&c)?.get(i)).map(|l| l.mode);
-        let lines = Lines { at: vec![m.descender.round(), 0.0, m.x_height, m.cap, m.ascender], under, cuts: mode == Some(Mode::Cut),
+        let mode = self.chosen.first().and_then(|&i| self.project.layers.get(&c)?.get(i)).map(|l| l.mode);
+        // Keys are for what is being drawn until it is done, and Escape is for the tool.
+        let free = self.over.is_none() && self.pen.is_empty() && self.begun.is_none() && (self.tool == Tool::Select || !ui.input(|i| i.key_pressed(egui::Key::Escape)));
+        // One shape alone goes up to where letters like this one end.
+        let top = if !c.is_lowercase() { m.cap } else if "bdfhklþß".contains(c) { m.ascender } else { m.x_height };
+        let mut ask = None;
+        let lines = Lines { keys: free, at: vec![m.descender.round(), 0.0, m.x_height, m.cap, m.ascender], under, cuts: mode == Some(Mode::Cut),
             names: if self.settings.names && !phone { &["Descender", "Baseline", "x-height", "Capitals", "Ascender"] } else { &[] }, snap: self.settings.snap, paper: self.settings.paper, leap: self.settings.leap };
 
         let mut now = vec![];
         if let Some(end) = end {
-            let layer = self.layer;
             let old = self.editor.take();
-            let mut e = match old { Some(e) if e.ch == c && e.end == end && e.layer == layer => e, old => { let mut e = Editor::new(c, end, layer).see_as(old); if layer.is_some() { e.load(self.project.layers[&c][layer.unwrap()].outline()); e.pick_all(); } e } };
-            now = match layer {
-                Some(i) => self.project.layers[&c][i].outline(),
-                // The Regular is edited as it was left; the ends as the engine and earlier moves made them.
-                None if end == 1 => {
-                    let kept = self.project.edits.get(&c).and_then(|p| gutenberg_core::kurbo::BezPath::from_svg(p).ok()).map(|p| outline::from_path(&p));
-                    kept.or_else(|| self.family.as_ref()?.drawn.get(&c).cloned()).unwrap_or_default()
-                }
-                None => g.as_ref().map(|g| g.plain[end].clone()).unwrap_or_default(),
+            // The Regular is edited as it was left; the ends as the engine and earlier moves made them.
+            let drawing = if end != 1 { g.as_ref().map(|g| g.plain[end].clone()).unwrap_or_default() } else if self.project.bare.contains(&c) { vec![] } else {
+                let kept = self.project.edits.get(&c).and_then(|p| gutenberg_core::kurbo::BezPath::from_svg(p).ok()).map(|p| outline::from_path(&p));
+                kept.or_else(|| self.family.as_ref()?.drawn.get(&c).cloned()).unwrap_or_default()
             };
-            e.load(now.clone());
+            let all: &[Layer] = if end == 1 { self.project.layers.get(&c).map_or(&[], |l| l) } else { &[] };
+            // What is in hand, and beside it everything else there is to see.
+            let hold = |chosen: &[usize], old: Option<Editor>| {
+                let (mut o, mut owner) = (vec![], vec![]);
+                for &i in chosen { let l = all[i].outline(); owner.extend(vec![i; l.len()]); o.extend(l); }
+                if chosen.is_empty() { o = drawing.clone(); owner = vec![0; o.len()]; }
+                let (mut e, new) = match old { Some(e) if e.ch == c && e.end == end && e.layers == chosen => (e, false), old => (Editor::new(c, end, chosen.to_vec()).see_as(old), true) };
+                e.load(o.clone(), owner);
+                if new && !chosen.is_empty() { e.pick_all(); }
+                e.rest = if chosen.is_empty() || drawing.is_empty() { vec![] } else { vec![(None, drawing.clone(), Mode::Add)] };
+                e.rest.extend(all.iter().enumerate().filter(|(i, l)| l.on && !chosen.contains(i)).map(|(i, l)| (Some(i), l.outline(), l.mode)));
+                (e, o)
+            };
+            let mut e;
+            (e, now) = hold(&self.chosen, old);
             changed = place(ui, "canvas", stage, |ui| e.show(ui, stage, &lines, advance(end)));
+            if let Some(Ask::Take(l)) = e.ask {
+                // Nothing was drawn yet: the same press goes to the layer it was meant for.
+                self.chosen = vec![l];
+                (e, now) = hold(&self.chosen, Some(e));
+                changed = place(ui, "canvas", stage, |ui| e.show(ui, stage, &lines, advance(end)));
+            }
+            ask = e.ask.take();
 
             // Space takes the page in hand, whatever the tool.
             let tool = if ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().text_edit_focused() { Tool::Hand } else { self.tool };
@@ -226,36 +310,62 @@ impl App {
                 ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; hit |= number(ui, "W", &mut w, half); hit |= number(ui, "H", &mut h, half); });
                 if hit && e.end == 1 { e.set_frame(f, KRect::new(x + left, y, x + left + w.max(0.0), y + h.max(0.0))); changed = true; }
             };
-            if let Some(i) = self.layer {
-                section(ui, "Layer", None);
+            let drawing = self.family.as_ref().and_then(|f| f.drawn.get(&c));
+            let one = self.project.layers.get(&c).is_some_and(|l| l.iter().any(|l| l.on && l.mode != Mode::Guide));
+            let mut whole_letter: Option<&str> = None;
+            if let Some(&i) = self.chosen.first() {
+                let several = self.chosen.len() > 1;
+                section(ui, if several { "Layers" } else { "Layer" }, None);
                 numbers(ui, -shift[1]);
+                if let Some(e) = &mut editor { changed |= align_row(ui, e, top, advance(1)); }
                 let mut act_on: Option<&str> = None;
-                if let Some(l) = self.project.layers.get_mut(&c).and_then(|l| l.get_mut(i)) {
+                let mut into = None;
+                if several {
+                    section(ui, "Make one shape", None);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let w = (ui.available_width() - 18.0) / 4.0;
+                        for ((mode, name), what) in WAYS.into_iter().zip(["Everything in any of them", "The lowest, without the ones over it", "Only what they all have", "Without what two of them share"]) { if icon_tile(ui, icon_of(mode), name, false, w).on_hover_text(what).clicked() { into = Some(mode); } }
+                    });
+                } else if let Some(l) = self.project.layers.get_mut(&c).and_then(|l| l.get_mut(i)) {
                     ui.add(egui::TextEdit::singleline(&mut l.name).margin(egui::Margin::symmetric(12, 8)).desired_width(f32::INFINITY)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Layer name"));
-                    choice(ui, &mut l.mode, &[(Mode::Add, "Add"), (Mode::Cut, "Cut"), (Mode::Cross, "Cross"), (Mode::Guide, "Guide")]);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let w = (ui.available_width() - 16.0) / 5.0;
+                        for ((mode, name), what) in WAYS.into_iter().chain([(Mode::Guide, "Guide")]).zip(["Puts it on what is under it", "Takes it out of what is under it", "Leaves only what both have", "Leaves out what both have", "Only to draw by"]) { if icon_tile(ui, icon_of(mode), name, l.mode == mode, w).on_hover_text(what).clicked() { l.mode = mode; } }
+                    });
                 }
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let w = (ui.available_width() - 18.0) / 4.0;
-                    for (t, ok) in [("Up", i + 1 < layers), ("Down", i > 0), ("Copy", true), ("Delete", true)] { if act(ui, t, false, ok, w) { act_on = Some(t); } }
+                    for (t, ok) in [("Up", self.chosen.last().unwrap() + 1 < layers), ("Down", i > 0), ("Copy", true), ("Delete", true)] { if act(ui, t, false, ok, w) { act_on = Some(t); } }
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.put_on).hint_text("HEFT").margin(egui::Margin::symmetric(12, 8)).desired_width(ui.available_width() - 150.0)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Letters to put this layer on"));
+                    ui.add(egui::TextEdit::singleline(&mut self.put_on).hint_text("HEFT").margin(egui::Margin::symmetric(12, 8)).desired_width(ui.available_width() - 150.0)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Letters to put it on"));
                     if button(ui, "Put on these", !self.put_on.trim().is_empty()).clicked() { act_on = Some("put"); }
                 });
+                if one && button(ui, "Make the letter one drawing", true).on_hover_text("The drawing and every layer seen on it, put together").clicked() { whole_letter = Some("one"); }
+                if let Some(m) = into { self.combine(m); (changed, editor) = (false, None); }
                 if let (Some(t), Some(all)) = (act_on, self.project.layers.get_mut(&c)) {
                     match t {
-                        "Up" => { all.swap(i, i + 1); self.layer = Some(i + 1); }
-                        "Down" => { all.swap(i, i - 1); self.layer = Some(i - 1); }
-                        "Copy" => { let mut l = all[i].clone(); l.name += " copy"; all.insert(i + 1, l); self.layer = Some(i + 1); }
-                        "Delete" => { all.remove(i); self.layer = None; if all.is_empty() { self.project.layers.remove(&c); } }
+                        "Up" => for k in self.chosen.iter_mut().rev() { all.swap(*k, *k + 1); *k += 1; },
+                        "Down" => for k in &mut self.chosen { all.swap(*k, *k - 1); *k -= 1; },
+                        // Over the highest of them, in the same order.
+                        "Copy" => {
+                            let new: Vec<Layer> = self.chosen.iter().map(|&k| Layer { name: format!("{} copy", all[k].name), ..all[k].clone() }).collect();
+                            let at = self.chosen.last().unwrap() + 1;
+                            self.chosen = (at..at + new.len()).collect();
+                            all.splice(at..at, new);
+                        }
+                        "Delete" => { for k in std::mem::take(&mut self.chosen).into_iter().rev() { all.remove(k); } if all.is_empty() { self.project.layers.remove(&c); } }
                         _ => {
-                            let l = all[i].clone();
-                            for k in self.put_on.chars().filter(|k| !k.is_whitespace() && *k != c) { self.project.layers.entry(k).or_default().push(l.clone()); }
+                            let new: Vec<Layer> = self.chosen.iter().map(|&k| all[k].clone()).collect();
+                            for k in self.put_on.chars().filter(|k| !k.is_whitespace() && *k != c) { self.project.layers.entry(k).or_default().extend(new.iter().cloned()); }
                             self.put_on.clear();
                         }
                     }
                     changed = false;
+                    editor = None;
                 }
             } else {
                 section(ui, &format!("{c} in {}", weight_name(self.weight)), None);
@@ -268,6 +378,12 @@ impl App {
                     }
                     Some(1) => {
                         numbers(ui, -shift[1]);
+                        if let Some(e) = &mut editor { changed |= align_row(ui, e, top, advance(1)); }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if drawing.is_some() && !self.project.bare.contains(&c) && button(ui, "Take apart", true).on_hover_text("Each shape a layer, and each hole one that cuts").clicked() { whole_letter = Some("apart"); }
+                            if one && button(ui, "Make one drawing", true).on_hover_text("The drawing and every layer seen on it, put together").clicked() { whole_letter = Some("one"); }
+                        });
                         self.room(ui, c);
                     }
                     Some(e) => {
@@ -281,6 +397,12 @@ impl App {
                 }
                 let touched = self.project.edits.contains_key(&c) || self.project.thin_fixes.contains_key(&c) || self.project.heavy_fixes.contains_key(&c);
                 if touched && button(ui, "Back to the drawing", true).clicked() { forget = true; }
+            }
+            if let Some(w) = whole_letter {
+                let d = self.family.as_ref().and_then(|f| f.drawn.get(&c)).cloned().unwrap_or_default();
+                if w == "one" { self.project.flatten(c, &d); } else { self.project.split(c, &d); }
+                self.chosen.clear();
+                (changed, editor) = (false, None);
             }
             if let Some(e) = editor.as_mut().filter(|e| e.end == 1 && !e.outline.is_empty()) {
                 section(ui, "Points", None);
@@ -301,14 +423,27 @@ impl App {
                 }
             }
             self.details(ui, c);
-            if !phone { ui.add_space(4.0); note(ui, "Double-click a side to add a point, a point to round it. Shift keeps a move straight. Alt breaks a smooth point. Arrows nudge."); }
+            if !phone { ui.add_space(4.0); note(ui, "Click a shape to pick its layer, Shift click for one more. Delete takes away what is picked. Double-click a side to add a point, a point to round it. Shift keeps a move straight, Alt breaks a smooth point, arrows nudge."); }
         }));
         self.editor = editor;
 
         if let (true, Some(e), false) = (changed, &self.editor, forget) {
             let path = outline::path(&e.outline).to_svg();
-            if let Some(i) = e.layer { if let Some(l) = self.project.layers.get_mut(&c).and_then(|l| l.get_mut(i)) { l.path = path; } }
-            else if !e.outline.is_empty() {
+            if !e.layers.is_empty() {
+                // A layer goes with the last of its points.
+                let mut left: Vec<usize> = vec![];
+                if let Some(all) = self.project.layers.get_mut(&c) {
+                    for (i, o) in e.parts().into_iter().rev() {
+                        if !o.is_empty() { all[i].path = outline::path(&o).to_svg(); left.push(i); continue; }
+                        all.remove(i);
+                        for k in &mut left { *k -= 1; }
+                    }
+                    if all.is_empty() { self.project.layers.remove(&c); }
+                }
+                left.reverse();
+                self.chosen = left;
+            } else if e.outline.is_empty() { if e.end == 1 { self.project.drop_drawing(c); } }
+            else {
                 if e.end == 1 { self.project.edits.insert(c, path); } else {
                     let fixes = if e.end == 0 { &mut self.project.thin_fixes } else { &mut self.project.heavy_fixes };
                     let mut fix = family::fix_between(&now, &e.outline);
@@ -320,9 +455,10 @@ impl App {
                 }
             }
         }
+        if let Some(a) = ask { self.answer(a); }
         if forget { self.project.forget_points(c); self.editor = None; }
         if let Some(w) = weight { self.weight = w; }
-        if let Some(l) = letter { self.letter = l; self.layer = None; self.take_tool(Tool::Select); }
+        if let Some(l) = letter { self.letter = l; self.chosen.clear(); self.take_tool(Tool::Select); }
         if self.tab != Tab::Draw { self.take_tool(Tool::Select); }
     }
 

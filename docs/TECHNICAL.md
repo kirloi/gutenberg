@@ -27,7 +27,13 @@ GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app pictures -- --ignor
 
 ## From drawing to family
 
-`family.rs`, in this order: the drawings lined up; points moved by hand; letters from numbers (`blocks.rs`) where nothing is drawn; layers; width and bars; the two outer weights; points moved in those; serifs and ink traps (`details.rs`); spacing. Everything after the drawing is a setting in the project file, so nothing is ever baked in. Extra Light, Regular and Black always have the same points, and the weights between are interpolation.
+`family.rs`, in this order: the drawings lined up; points moved by hand; letters from numbers (`blocks.rs`) where nothing is drawn; layers, on the drawing or, for letters in `bare`, on nothing; width and bars; the two outer weights; points moved in those; serifs and ink traps (`details.rs`); spacing. Everything after the drawing is a setting in the project file, so nothing is baked in until someone makes several layers one shape, or a letter one drawing. Extra Light, Regular and Black always have the same points, and the weights between are interpolation.
+
+## Layers
+
+- A letter's layers are combined from the bottom up, each with what is under it (`Mode`), by the same code that reads combined shapes from Sketch. The result is what gets its weights.
+- `edit.rs` holds what is in hand: the drawing, or any number of layers, with which contour is from which. The rest of the letter is there to see, to stop at and to pick. A click on the page only asks for another choice of layers (`Ask`); `layers.rs` makes it.
+- A shape goes when too few points are left to hold it, a layer with its last shape, and a drawing with its last contour.
 
 ## Weights
 

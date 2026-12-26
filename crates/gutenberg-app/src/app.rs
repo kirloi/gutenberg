@@ -66,7 +66,8 @@ pub struct App {
     pub sides: bool,
     pub new_pair: String,
     /// The layer in hand, from the bottom; none is the drawing itself.
-    pub layer: Option<usize>,
+    /// The layers in hand, from the bottom up; none of them means the drawing.
+    pub chosen: Vec<usize>,
     pub tool: Tool,
     /// A box or an oval being pulled out, a path being drawn, a line being measured.
     pub begun: Option<(Point, Point)>,
@@ -105,7 +106,7 @@ impl App {
         let mut app = App {
             start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None,
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
-            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), layer: None, tool: Tool::Select, begun: None, put_on: String::new(), others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
+            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
         };
         app.sample();
@@ -127,7 +128,7 @@ impl App {
     }
 
     /// Nothing of the family before stays in hand.
-    pub fn fresh(&mut self) { self.editor = None; self.layer = None; self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
+    pub fn fresh(&mut self) { self.editor = None; self.chosen.clear(); self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
 
     pub fn is_sample(&self) -> bool { self.source_name == "sample.sketch" }
 

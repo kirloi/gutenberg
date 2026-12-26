@@ -34,6 +34,163 @@ fn pull(h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2) {
 }
 fn quiet() -> Settings { Settings { start: false, ..Default::default() } }
 
+/// Where a place on the letter is on the screen.
+fn spot(h: &mut Harness<'static, Option<App>>, x: f64, y: f64) -> Pos2 {
+    let c = app(h).letter;
+    let area = h.get_by_label(&format!("The points of {c}")).rect();
+    app(h).editor.as_ref().unwrap().shown((x, y).into(), area)
+}
+/// A letter of nothing but boxes, each a layer.
+fn boxes(all: &[(f64, f64, f64, f64)]) -> Harness<'static, Option<App>> {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    let p = app(&mut h).new_project();
+    app(&mut h).make(p, Begin::Draw);
+    for b in all { app(&mut h).add_layer(format!("M{} {} H{} V{} H{} Z", b.0, b.1, b.2, b.3, b.0), "Box"); }
+    app(&mut h).project.layers.entry('n').or_default();
+    h.run_steps(3);
+    h
+}
+fn layers(h: &mut Harness<'static, Option<App>>) -> Vec<(String, gutenberg_core::kurbo::Rect)> {
+    app(h).project.layers.get(&'n').into_iter().flatten().map(|l| (l.name.clone(), gutenberg_core::outline::bounds(&l.outline()).unwrap())).collect()
+}
+
+#[test]
+fn delete_takes_points_shapes_and_drawings() {
+    let mut h = boxes(&[(0.0, 0.0, 100.0, 700.0), (200.0, 0.0, 300.0, 500.0), (400.0, 0.0, 500.0, 500.0)]);
+    // Picked on the page, whatever is chosen, and gone with one key.
+    let at = spot(&mut h, 250.0, 250.0);
+    click(&mut h, at);
+    assert_eq!(app(&mut h).chosen, [1]);
+    h.key_press(Key::Backspace);
+    h.run_steps(2);
+    assert_eq!(layers(&mut h).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Box", "Box 3"]);
+    assert!(app(&mut h).chosen.is_empty());
+    app(&mut h).undo();
+    h.run_steps(2);
+    assert_eq!(layers(&mut h).len(), 3);
+    // From the list, and with another tool in hand.
+    press(&mut h, "Box 3");
+    h.key_press(Key::R);
+    h.run_steps(2);
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    assert_eq!(layers(&mut h).len(), 2);
+    h.key_press(Key::V);
+    h.run_steps(2);
+    // One point only, and the shape stays without it.
+    let (body, corner) = (spot(&mut h, 50.0, 350.0), spot(&mut h, 100.0, 700.0));
+    click(&mut h, body);
+    click(&mut h, corner);
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    assert_eq!(app(&mut h).project.layers[&'n'][0].outline()[0].len(), 3);
+    assert_eq!(app(&mut h).chosen, [0]);
+    // In a field, the keys are the field's.
+    h.get_by_label("Layer name").focus();
+    h.run_steps(2);
+    h.key_press(Key::Backspace);
+    h.run_steps(2);
+    assert_eq!(layers(&mut h).len(), 2);
+    h.get_by_label("Layer name").type_text("x");
+    h.run_steps(2);
+    // All of them at once.
+    let outside = spot(&mut h, 600.0, 650.0);
+    click(&mut h, outside);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    assert_eq!(app(&mut h).chosen, [0, 1]);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert!(layers(&mut h).is_empty() && app(&mut h).family.is_none());
+
+    // A drawing goes the same way, and comes back.
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).letter = 'o';
+    app(&mut h).go(Tab::Draw);
+    h.run_steps(3);
+    let on = app(&mut h).project.letters.contains_key(&'o');
+    assert!(on);
+    // Its counter first, with a click in it: the letter fills up.
+    let hole = spot(&mut h, 285.0, 260.0);
+    click(&mut h, hole);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).family.as_ref().unwrap().glyphs[&'o'].masters[1].outline.len(), 1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert!(!app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&'o'));
+    app(&mut h).undo();
+    h.run_steps(2);
+    assert!(app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&'o'));
+}
+
+#[test]
+fn layers_line_up_and_become_one() {
+    let mut h = boxes(&[(0.0, 0.0, 200.0, 700.0), (100.0, 100.0, 400.0, 300.0)]);
+    let (a, b) = (spot(&mut h, 50.0, 600.0), spot(&mut h, 350.0, 200.0));
+    click(&mut h, a);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    click(&mut h, b);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(2);
+    assert_eq!(app(&mut h).chosen, [0, 1]);
+    press(&mut h, "Align middles");
+    assert_eq!(layers(&mut h)[1].1.y0, 250.0);
+    press(&mut h, "Align right");
+    assert_eq!((layers(&mut h)[0].1.x0, layers(&mut h)[1].1.x0), (200.0, 100.0));
+    press(&mut h, "Cut");
+    let left = app(&mut h).project.layers[&'n'].clone();
+    assert_eq!(left.len(), 1);
+    let area: f64 = left[0].outline().iter().map(|c| c.area()).sum();
+    assert!((area - 200.0 * 500.0).abs() < 1.0, "{area}");
+    app(&mut h).undo();
+    h.run_steps(2);
+    assert_eq!(layers(&mut h).len(), 2);
+    // Pulled without a click first, a layer comes along alone.
+    let empty = spot(&mut h, 700.0, 650.0);
+    click(&mut h, empty);
+    assert!(app(&mut h).chosen.is_empty());
+    let was = layers(&mut h);
+    let (from, to) = (spot(&mut h, 130.0, 350.0), spot(&mut h, 130.0, 450.0));
+    pull(&mut h, from, to);
+    assert_eq!(app(&mut h).chosen, [1]);
+    let now = layers(&mut h);
+    assert_eq!(now[0], was[0]);
+    assert!((now[1].1.y0 - was[1].1.y0 - 100.0).abs() < 12.0, "{now:?}");
+    // The list takes a layer to another place.
+    // The row under it; the box among the tools has the same name.
+    let up = h.get_by_label("Box 2").rect().center();
+    let down = up + egui::vec2(0.0, 32.0);
+    pull(&mut h, up, down + egui::vec2(0.0, 14.0));
+    assert_eq!(layers(&mut h).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Box 2", "Box"]);
+}
+
+#[test]
+fn a_drawing_in_layers_and_back() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).letter = 'o';
+    app(&mut h).go(Tab::Draw);
+    h.run_steps(3);
+    let ink = |h: &mut Harness<'static, Option<App>>| app(h).family.as_ref().unwrap().glyphs[&'o'].masters[1].outline.iter().map(|c| c.area()).sum::<f64>();
+    let was = ink(&mut h);
+    press(&mut h, "Take apart");
+    assert_eq!(app(&mut h).project.layers[&'o'].iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Shape", "Hole"]);
+    assert!((ink(&mut h) / was - 1.0).abs() < 0.002);
+    // The hole is a shape like any other: without it the letter is full.
+    press(&mut h, "Hole");
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert!(ink(&mut h) > was * 1.2);
+    app(&mut h).undo();
+    h.run_steps(2);
+    press(&mut h, "Shape");
+    press(&mut h, "Make the letter one drawing");
+    assert!(!app(&mut h).project.layers.contains_key(&'o') && !app(&mut h).project.bare.contains(&'o'));
+    assert!((ink(&mut h) / was - 1.0).abs() < 0.002);
+}
+
 #[test]
 fn a_new_family_of_one_weight() {
     let mut h = open(Settings::default(), [1280.0, 800.0], egui::Theme::Light, false);
@@ -247,7 +404,7 @@ fn pictures() {
         shot(&mut h, "style");
     };
     let details = || {
-        let mut h = Harness::builder().with_size([860.0, 420.0]).with_pixels_per_point(2.0).with_context_setup(crate::theme::install).wgpu().build_ui(|ui| {
+        let mut h = Harness::builder().with_size([860.0, 520.0]).with_pixels_per_point(2.0).with_context_setup(crate::theme::install).wgpu().build_ui(|ui| {
             ui.painter().rect_filled(ui.max_rect().expand(20.0), 0.0, egui::Color32::WHITE);
             for (i, icon) in crate::draw::Icon::ALL.into_iter().enumerate() {
                 let at = pos2(45.0 + (i % 11) as f32 * 76.0, 50.0 + (i / 11) as f32 * 100.0);
@@ -281,7 +438,7 @@ fn pictures() {
         app(&mut h).take_tool(Tool::Oval);
         shot(&mut h, "scratch");
         app(&mut h).letter = 'i';
-        app(&mut h).layer = None;
+        app(&mut h).chosen.clear();
         app(&mut h).take_tool(Tool::Pill);
         h.run_steps(2);
         pull(&mut h, pos2(400.0, 500.0), pos2(480.0, 800.0));
@@ -289,7 +446,30 @@ fn pictures() {
         h.hover_at(pos2(360.0, 260.0)); h.step(); h.drag_at(pos2(360.0, 260.0)); h.step(); h.hover_at(pos2(520.0, 420.0));
         shot(&mut h, "shapes");
     };
+    let layered = || {
+        for (name, size, theme) in [("light", [1280.0, 900.0], egui::Theme::Light), ("phone", [390.0, 780.0], egui::Theme::Dark)] {
+            let mut h = open(quiet(), size, theme, true);
+            app(&mut h).letter = 'R';
+            app(&mut h).go(Tab::Draw);
+            h.run_steps(3);
+            let d = app(&mut h).family.as_ref().unwrap().drawn[&'R'].clone();
+            app(&mut h).project.split('R', &d);
+            app(&mut h).add_layer("M300 -40 H700 V120 H300 Z".into(), "Box");
+            app(&mut h).project.layers.get_mut(&'R').unwrap()[2].mode = gutenberg_core::Mode::Except;
+            shot(&mut h, &format!("layers-one-{name}"));
+            app(&mut h).chosen = vec![0, 2];
+            shot(&mut h, &format!("layers-two-{name}"));
+            app(&mut h).chosen.clear();
+            shot(&mut h, &format!("layers-none-{name}"));
+        }
+        let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+        app(&mut h).letter = 'o';
+        app(&mut h).go(Tab::Draw);
+        h.run_steps(3);
+        shot(&mut h, "layers-drawing");
+    };
     std::thread::scope(|s| {
+        s.spawn(layered);
         s.spawn(details);
         s.spawn(scratch);
         s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));

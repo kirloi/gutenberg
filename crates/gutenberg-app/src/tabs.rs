@@ -56,7 +56,7 @@ impl App {
             scroll(ui, "font", |ui| if self.styling { self.style(ui) } else { self.font_card(ui); self.how_to(ui); });
         }); }
         if let Some((c, twice)) = picked {
-            if c != self.letter { self.layer = None; }
+            if c != self.letter { self.chosen.clear(); }
             self.letter = c;
             // On a phone a tap opens the letter; with a mouse the second click does.
             if twice || phone { self.go(Tab::Draw); }
@@ -125,7 +125,7 @@ impl App {
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { to = Some((*tab, *c)); }
             }
         });
-        if let Some((tab, c)) = to { if let Some(c) = c { self.letter = c; self.layer = None; } self.go(tab); }
+        if let Some((tab, c)) = to { if let Some(c) = c { self.letter = c; self.chosen.clear(); } self.go(tab); }
     }
 
     fn how_to(&self, ui: &mut Ui) {
