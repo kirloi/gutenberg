@@ -1,6 +1,7 @@
 use gutenberg_core::blocks::Corner;
+use gutenberg_core::effect::KINDS;
 use gutenberg_core::details::{EDGES, SERIFS};
-use gutenberg_core::{font, Edges, outline, sketch, Blocks, Family, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
+use gutenberg_core::{font, Edges, outline, sketch, Blocks, Effects, Family, Kind, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
 
 fn sample() -> Project {
     let mut p = Project::default();
@@ -287,4 +288,34 @@ fn every_corner_of_every_letter() {
     assert_eq!(f.glyphs[&'H'].masters[1].outline, plain.glyphs[&'H'].masters[1].outline);
     assert!(ink(&f, 'n', 1) > ink(&Family::build(&Project { edges: on, ..sample() }).unwrap(), 'n', 1));
     assert_eq!(Project::open(&p.save()).unwrap(), p);
+}
+
+#[test]
+fn every_version_of_every_letter() {
+    let p = Project { weights: vec![200, 400, 900], ..sample() };
+    let plain = Family::build(&p).unwrap();
+    let all = |f: &Family, c: char, w: f64| f.at(&f.glyphs[&c], w).outline.iter().map(|c| c.area()).sum::<f64>();
+    std::thread::scope(|s| for kind in KINDS { for hollow in [false, true] {
+        if hollow && !matches!(kind, Kind::Shadow | Kind::Block) { continue; }
+        let (p, plain) = (&p, &plain);
+        s.spawn(move || {
+            let f = Family::rebuild(&Project { seen: kind, effects: Effects { hollow, ..Effects::default() }, ..p.clone() }, Some((p, plain))).unwrap();
+            for (c, g) in &f.glyphs {
+                for w in [200.0, 400.0, 900.0] {
+                    let s = f.at(g, w);
+                    assert!((s.advance - f.advance(g, w)).abs() < 0.01);
+                    let had = !g.masters[1].outline.is_empty();
+                    assert!(s.outline.is_empty() != had, "{kind:?} {c} {w}");
+                    let (now, before) = (all(&f, *c, w), all(plain, *c, w));
+                    let fits = match kind { Kind::Plain => now == before, Kind::Outline => now > 100.0, // A mark thinner than the strokes of letters has no room for a line, and stays whole.
+                    Kind::Inline => now <= before + 0.01 && now > before * 0.4 && (now < before - 100.0 || !c.is_ascii_alphanumeric()), Kind::Shadow | Kind::Block => hollow || now > before, Kind::Stencil => now <= before + 1.0 && now > before * 0.5 };
+                    assert!(!had || fits, "{kind:?} {c} {w}: {before} became {now}");
+                }
+            }
+            // No hole is left in a stencil: all of it can be cut from one sheet.
+            if kind == Kind::Stencil { for c in "ABDOPQRabdegopq0689".chars() { for w in [200.0, 400.0, 900.0] { assert!(f.at(&f.glyphs[&c], w).outline.iter().all(|k| k.area() > 0.0), "{c} {w}"); } } }
+            for w in [200, 900] { font::fixed(&f, &font::Info { name: "T", designer: "" }, w).unwrap(); }
+            assert_eq!(font::variable(&f, &font::Info { name: "T", designer: "" }).is_ok(), kind == Kind::Plain);
+        });
+    } });
 }

@@ -68,6 +68,10 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
 
+## Versions
+
+`effect.rs` makes the outline, inline, shadow, 3D and stencil versions from finished letters by cutting and joining shapes, so the points differ from weight to weight. That is why only the plain version can be a variable font, and why `Family::at` works them out one weight at a time and remembers them: a letter is made again only when its plain outline or the numbers changed. `Family::advance` says how wide a letter is without making it. Kerning is the plain family’s, since the room a version needs is added to both sides of the white between letters.
+
 ## Details
 
 - Where a serif or an ink trap goes is decided once, on the Regular. Each master then gets the same points at its own places.

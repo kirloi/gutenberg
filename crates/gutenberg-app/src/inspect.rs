@@ -11,7 +11,8 @@ use gutenberg_core::blocks::Corner;
 use gutenberg_core::details::{dress, edge, EDGES, SERIFS};
 use gutenberg_core::kurbo::{BezPath, Rect as KRect, Shape as _};
 use gutenberg_core::outline::{self, Bend, Outline};
-use gutenberg_core::{family, names, Blocks, Cap, Edges, Layer, Line, Metrics, Mode, Serifs, Side, Tip, Traps, Trim};
+use gutenberg_core::effect::KINDS;
+use gutenberg_core::{family, names, Blocks, Cap, Edges, Effects, Kind, Layer, Line, Metrics, Mode, Serifs, Side, Tip, Traps, Trim};
 use crate::window::place;
 
 /// What the page knows about the letter on it.
@@ -87,6 +88,34 @@ fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
     fader(ui, "Bracket", &whole(s.bracket), &mut s.bracket, 0.0..=260.0, home.bracket, H);
     fader(ui, "Curve", &percent(s.curve), &mut s.curve, 0.0..=1.0, home.curve, H);
     fader(ui, "Follows weight", &percent(s.grows), &mut s.grows, 0.0..=1.0, home.grows, H);
+}
+
+/// A stem with a foot, in each version.
+fn version_pictures() -> &'static [BezPath] {
+    static ALL: std::sync::OnceLock<Vec<BezPath>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut o = KRect::new(-45.0, 0.0, 135.0, 170.0).to_path(0.1);
+        o.extend(KRect::new(5.0, 50.0, 85.0, 120.0).to_path(0.1).elements().iter().copied());
+        let s = family::Shape { outline: outline::tidy(&outline::from_path(&o), 700.0), advance: 0.0 };
+        let e = Effects { line: 12.0, inline: 14.0, far: 40.0, gap: 9.0, bridge: 24.0, ..Effects::default() };
+        KINDS.iter().map(|k| { let p = outline::path(&e.on(*k, &s, 50.0).outline); let b = p.bounding_box(); gutenberg_core::kurbo::Affine::translate((45.0 - b.center().x, 85.0 - b.center().y)) * p }).collect()
+    })
+}
+
+fn version_controls(ui: &mut Ui, kind: Kind, e: &mut Effects) {
+    let behind = |ui: &mut Ui, e: &mut Effects| {
+        fader(ui, "How far", &whole(e.far), &mut e.far, 10.0..=240.0, 60.0, H);
+        fader(ui, "Which way", &degrees(e.angle), &mut e.angle, -180.0..=180.0, -45.0, H);
+        choice(ui, &mut e.hollow, &[(false, "With the letter"), (true, "Letter left white")]);
+        if !e.hollow { fader(ui, "Gap", &whole(e.gap), &mut e.gap, 0.0..=60.0, 14.0, H); }
+    };
+    match kind {
+        Kind::Plain => {}
+        Kind::Outline => { fader(ui, "Line", &whole(e.line), &mut e.line, 4.0..=60.0, 20.0, H).on_hover_text("Around the letter, and the same in every weight."); }
+        Kind::Inline => { fader(ui, "Line", &whole(e.inline), &mut e.inline, 4.0..=60.0, 16.0, H).on_hover_text("In the middle of the strokes. In thin ones it is never more than a part of them."); }
+        Kind::Shadow | Kind::Block => behind(ui, e),
+        Kind::Stencil => { fader(ui, "Bridges", &whole(e.bridge), &mut e.bridge, 8.0..=120.0, 34.0, H); fader(ui, "Which way", &degrees(e.tilt), &mut e.tilt, 0.0..=180.0, 90.0, H); }
+    }
 }
 
 fn trap_controls(ui: &mut Ui, t: &mut Traps) {
@@ -329,6 +358,21 @@ impl App {
         choice(ui, &mut mono, &[(false, "Own widths"), (true, "Monospaced")]);
         if mono != p.mono.is_some() { p.mono = mono.then_some(p.blocks.map_or(600.0, |b| b.width + b.slit)); }
         if let Some(w) = &mut p.mono { fader(ui, "Each letter takes", &whole(*w), w, 300.0..=1000.0, 600.0, H); }
+        }
+
+        if fold(ui, "Versions", "Versions", None) {
+            for (row, pictures) in KINDS.chunks(3).zip(version_pictures().chunks(3)) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let w = (ui.available_width() - 12.0) / 3.0;
+                    for (k, path) in row.iter().zip(pictures) { if picture_tile(ui, path, k.name(), p.seen == *k, w).clicked() { p.seen = *k; } }
+                });
+            }
+            version_controls(ui, p.seen, &mut p.effects);
+            if p.seen != Kind::Plain {
+                let mut made = p.made.contains(&p.seen);
+                if choice(ui, &mut made, &[(false, "Only to look at"), (true, "Export it too")]) { if made { p.made.insert(p.seen); } else { p.made.remove(&p.seen); if p.made.is_empty() { p.made.insert(Kind::Plain); } } }
+            }
         }
 
         if fold(ui, "Every corner", "Corners", Some(&mut p.edges.on)) {

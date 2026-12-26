@@ -9,7 +9,8 @@ use crate::theme::{brand, medium, semi, text};
 use crate::window::{group, place, GROUPS};
 use gutenberg_core::kerning::{letters, pair, stop, REGULAR};
 use gutenberg_core::kurbo::{Affine, BezPath, Shape as _};
-use gutenberg_core::{names, outline, Family, Glyph, Project};
+use gutenberg_core::effect::KINDS;
+use gutenberg_core::{names, outline, Family, Glyph, Kind, Project};
 use egui::{pos2, vec2, Align2, Rect, RichText, Sense, Stroke, Ui};
 
 fn many(n: usize, one: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") } }
@@ -260,7 +261,7 @@ impl App {
                 let ink = if on { b.on_ink } else { b.ink };
                 let mut path = BezPath::new();
                 let mut x = 0.0;
-                for c in [l, r] { if let Some(g) = f.glyphs.get(&c) { let s = g.at(here); path.extend((Affine::translate((x, 0.0)) * outline::path(&s.outline)).elements().iter().copied()); x += s.advance + v; } }
+                for c in [l, r] { if let Some(g) = f.glyphs.get(&c) { let s = f.at(g, here); path.extend((Affine::translate((x, 0.0)) * outline::path(&s.outline)).elements().iter().copied()); x += s.advance + v; } }
                 draw::fill(ui.painter(), row, &(draw::to_screen(vec2(14.0, 32.0), 30.0) * path), ink);
                 ui.painter().text(pos2(row.right() - 44.0, row.center().y), Align2::RIGHT_CENTER, signed(v), semi(14.0), ink);
                 if kerning.by_hand.contains_key(key) { ui.painter().circle_filled(pos2(row.right() - 38.0, row.center().y - 7.0), 2.5, b.red); }
@@ -419,6 +420,14 @@ impl App {
             field(ui, "Designer", &mut self.project.designer, "Your name");
             ui.add_space(2.0);
             if weights.len() > 1 { choice(ui, &mut self.what, &[(What::One, "One, variable"), (What::All, &format!("{} fonts", weights.len()))]); }
+            heading(ui, "Versions");
+            let mut kinds = KINDS.to_vec();
+            for row in kinds.chunks_mut(3) { ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let w = (ui.available_width() - 12.0) / 3.0;
+                for k in row { let on = self.project.made.contains(k); if tile(ui, k.name(), on, w).clicked() { if !on { self.project.made.insert(*k); } else if self.project.made.len() > 1 { self.project.made.remove(k); } } }
+            }); }
+            if weights.len() > 1 && self.what == What::One && self.project.made.iter().any(|k| *k != Kind::Plain) { note(ui, "Only Plain can be variable. The others come as one font for each weight."); }
             if phone { weight_picker(ui, &mut self.project.weights); choice(ui, &mut self.project.widths, &[(false, "One width"), (true, "Three widths")]); }
             choice(ui, &mut self.format, &[(Format::Ttf, "TTF, for apps"), (Format::Woff2, "WOFF2, for sites")]);
             if self.is_sample() { note(ui, "The sample is Inter Regular, by The Inter Project Authors. What you export from it stays under its licence, the SIL Open Font License."); }

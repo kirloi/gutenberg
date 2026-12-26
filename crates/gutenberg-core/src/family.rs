@@ -1,6 +1,7 @@
 //! From drawings to a family: heights, spacing, accents, and the three masters every weight comes from.
 
 use crate::blocks::Blocks;
+use crate::effect::{Effects, Kind};
 use crate::details::{dress, edge, Edges, Own, Serifs, Traps, Without};
 use crate::kerning::Kerning;
 use crate::names;
@@ -83,6 +84,11 @@ pub struct Project {
     /// Also a narrow and a wide family.
     pub widths: bool,
     pub wanted: Wanted,
+    pub effects: Effects,
+    /// The version it is seen in.
+    pub seen: Kind,
+    /// The versions to make fonts of.
+    pub made: BTreeSet<Kind>,
 }
 
 /// Which letters the family is to have.
@@ -165,7 +171,7 @@ impl Default for Project {
             thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
             layers: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
-            weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(),
+            weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(), effects: Effects::default(), seen: Kind::Plain, made: [Kind::Plain].into(),
         }
     }
 }
@@ -296,7 +302,14 @@ impl Glyph {
 pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, pub kerning: Kerning, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
     pub drawn: BTreeMap<char, Outline>,
     /// The weights to make fonts of, by number.
-    pub weights: Vec<u16>, pub wanted: Wanted, work: Work }
+    pub weights: Vec<u16>, pub wanted: Wanted, work: Work,
+    /// The version its letters are shown and made in.
+    pub kind: Kind, pub effects: Effects, /// How thick the thinner strokes are in the three masters.
+    strokes: [f64; 3], versions: Versions }
+
+/// Letters of a version, by letter and weight, each beside the plain one it was made from. Cutting shapes takes
+/// too long to do again in every frame.
+type Versions = std::sync::Arc<std::sync::Mutex<BTreeMap<(char, u64), (Outline, Shape)>>>;
 
 /// What was found out on the way to a family, for the next one, which is mostly the same: while a point is
 /// pulled there is a new family in every frame.
@@ -314,6 +327,7 @@ impl Family {
 
     /// The same, taking letters over from an earlier family wherever nothing about them changed.
     pub fn rebuild(project: &Project, before: Option<(&Project, &Family)>) -> Option<Family> {
+        let older = before.map(|b| b.1);
         let same_drawings = before.filter(|(p, _)| p.letters == project.letters);
         let lined = same_drawings.map_or_else(|| { let mut n = vec![]; (line_up(project, &mut n).unwrap_or_default(), n) }, |(_, f)| f.work.lined.clone());
         let (mut regular, mut notes) = lined.clone();
@@ -425,7 +439,35 @@ impl Family {
             ch: ' ', built: true, shift: [0.0; 3], plain: Default::default(), masters: (if project.mono.is_some() { [gap; 3] } else { [gap * 1.02, gap, gap * 0.96] }).map(|advance| Shape { outline: vec![], advance: advance * project.spacing }),
         });
         accents(&mut glyphs, &metrics);
-        Some(Family { metrics, glyphs, kerning: project.kerning.clone(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } })
+        let strokes = [(thin.stem, bars[0]), (1.0, bars[1]), (heavy.stem, bars[2])].map(|(s, b)| (metrics.stem * s).min(b));
+        // Those of the family before still count for every letter that is as it was.
+        let versions = older.filter(|f| f.kind == project.seen && f.effects == project.effects && f.strokes == strokes).map(|f| f.versions.clone()).unwrap_or_default();
+        Some(Family { kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: project.kerning.clone(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } })
+    }
+
+    /// The same family in another version.
+    pub fn version(&self, kind: Kind) -> Family { Family { kind, versions: Default::default(), ..self.clone() } }
+
+    /// A letter as the font has it: in the version chosen.
+    pub fn at(&self, g: &Glyph, weight: f64) -> Shape {
+        let plain = g.at(weight);
+        if self.kind == Kind::Plain { return plain; }
+        let key = (g.ch, weight.to_bits());
+        let known = |v: &BTreeMap<_, (Outline, Shape)>| v.get(&key).filter(|k| k.0 == plain.outline).map(|k| k.1.clone());
+        // Its room can change without its shape.
+        let room = self.effects.room(self.kind);
+        let with = |s: Shape| Shape { advance: plain.advance + room.0 + room.1, ..s };
+        if let Some(s) = self.versions.lock().ok().and_then(|v| known(&v)) { return with(s); }
+        let k = position(weight);
+        let stroke = self.strokes[1] + (self.strokes[if k < 0.0 { 0 } else { 2 }] - self.strokes[1]) * k.abs();
+        let s = self.effects.on(self.kind, &plain, stroke);
+        if let Ok(mut v) = self.versions.lock() { if v.len() > 4000 { v.clear(); } v.insert(key, (plain.outline.clone(), s.clone())); }
+        with(s)
+    }
+    pub fn advance(&self, g: &Glyph, weight: f64) -> f64 {
+        let (l, r) = self.effects.room(self.kind);
+        let k = position(weight);
+        g.masters[1].advance + (g.masters[if k < 0.0 { 0 } else { 2 }].advance - g.masters[1].advance) * k.abs() + if self.kind == Kind::Plain { 0.0 } else { l + r }
     }
 
     pub fn kern(&self, l: char, r: char, weight: f64) -> f64 { self.kerning.at(l, r, weight) }

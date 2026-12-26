@@ -48,7 +48,7 @@ impl Space {
     fn rows(&self, f: &Family, weight: f64, width: f64) -> Vec<Row> {
         let step = |i: usize| -> f64 {
             let c = self.text[i];
-            let own = f.glyphs.get(&c).map_or(0.0, |g| g.at(weight).advance);
+            let own = f.glyphs.get(&c).map_or(0.0, |g| f.advance(g, weight));
             own + self.text.get(i + 1).map_or(0.0, |&n| f.kern(c, n, weight))
         };
         let steps: Vec<f64> = (0..self.text.len()).map(step).collect();
@@ -158,7 +158,7 @@ impl Space {
             if !box_.intersects(p.clip_rect()) { continue; }
             let mut path = BezPath::new();
             for j in r.from..r.to {
-                if let Some(g) = f.glyphs.get(&self.text[j]) { path.extend((Affine::translate((r.x[j - r.from], 0.0)) * outline::path(&g.at(weight).outline)).elements().iter().copied()); }
+                if let Some(g) = f.glyphs.get(&self.text[j]) { path.extend((Affine::translate((r.x[j - r.from], 0.0)) * outline::path(&f.at(g, weight).outline)).elements().iter().copied()); }
             }
             draw::fill(&p, box_, &(draw::to_screen(vec2(12.0, (up * k) as f32), size as f32) * path), b.ink);
             // What is already kerned, under its gap.
@@ -202,7 +202,7 @@ impl Space {
         let top = area.center().y - row * stops.len() as f32 / 2.0;
         let k = (row as f64 * 0.62 / m.cap.max(m.ascender)).min(0.13);
         // Smaller when that shows the whole line, but never too small to judge.
-        let widest = |w: f64| (from..to).map(|j| f.glyphs.get(&self.text[j]).map_or(0.0, |g| g.at(w).advance)).sum::<f64>();
+        let widest = |w: f64| (from..to).map(|j| f.glyphs.get(&self.text[j]).map_or(0.0, |g| f.advance(g, w))).sum::<f64>();
         let fits = (area.width() - name - 56.0) as f64 / widest(900.0).max(widest(200.0)).max(1.0);
         let k = k.min(fits.max(0.027));
         let mut out = Outcome::default();
@@ -217,7 +217,7 @@ impl Space {
             ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, label, if on { semi(12.0) } else { medium(12.0) }, if on { b.ink } else { b.quiet });
             let mut x = vec![0.0];
             for j in from..to {
-                let own = f.glyphs.get(&self.text[j]).map_or(0.0, |g| g.at(w).advance);
+                let own = f.glyphs.get(&self.text[j]).map_or(0.0, |g| f.advance(g, w));
                 let next = if j + 1 < to { f.kern(self.text[j], self.text[j + 1], w) } else { 0.0 };
                 x.push(x.last().unwrap() + own + next);
             }
@@ -228,7 +228,7 @@ impl Space {
             let slide = if whole <= room { 0.0 } else { (room / 2.0 - gap).clamp(room - whole, 0.0) };
             let base = r.center().y + (m.cap * k / 2.0) as f32;
             let mut path = BezPath::new();
-            for j in from..to { if let Some(g) = f.glyphs.get(&self.text[j]) { path.extend((Affine::translate((x[j - from], 0.0)) * outline::path(&g.at(w).outline)).elements().iter().copied()); } }
+            for j in from..to { if let Some(g) = f.glyphs.get(&self.text[j]) { path.extend((Affine::translate((x[j - from], 0.0)) * outline::path(&f.at(g, w).outline)).elements().iter().copied()); } }
             let p = ui.painter().with_clip_rect(words.expand2(vec2(3.0, 0.0)).intersect(ui.clip_rect()));
             let sheet = Rect::from_min_max(pos2(words.left() - 4.0, r.top() - 10.0), pos2(words.right() + 4.0, r.bottom() + 10.0));
             draw::fill(&p, sheet, &(draw::to_screen(vec2(4.0 + slide as f32, base - sheet.top()), (k * 1000.0) as f32) * path), b.ink);

@@ -280,7 +280,7 @@ impl App {
         p.hline(r.x_range(), track, Stroke::new(1.0, b.ink.gamma_multiply(0.18)));
         let shown: Vec<char> = match pair { Some((l, z)) => vec![l, z], None => vec![if self.tab == Tab::Family && f.glyphs.contains_key(&'a') { 'a' } else { self.letter }] };
         // One size for all, by the widest of them.
-        let wide = |v: f64| shown.iter().filter_map(|c| f.glyphs.get(c)).map(|g| g.at(v).advance).sum::<f64>();
+        let wide = |v: f64| shown.iter().filter_map(|c| f.glyphs.get(c)).map(|g| f.advance(g, v)).sum::<f64>();
         let hang = f.metrics.descender.min(0.0) * -0.9;
         let size = ((w as f64 - 10.0) / stops.iter().map(|s| wide(*s)).fold(1.0, f64::max)).min((track - r.top() - 6.0) as f64 / (f.metrics.cap.max(f.metrics.ascender) + hang)) * 1000.0;
         let hover = resp.hover_pos().map(|q| ((q.x - r.left()) / w) as usize);
@@ -294,7 +294,7 @@ impl App {
             let mut path = BezPath::new();
             let mut x = 0.0;
             for (j, g) in shown.iter().filter_map(|c| f.glyphs.get(c)).enumerate() {
-                let s = g.at(v);
+                let s = f.at(g, v);
                 path.extend((Affine::translate((x, 0.0)) * outline::path(&s.outline)).elements().iter().copied());
                 x += s.advance + if j == 0 { kv.unwrap_or(0.0) } else { 0.0 };
             }
@@ -359,7 +359,7 @@ impl App {
                 } else { ui.painter().rect_filled(r, ROUND, if on { b.ink } else if hot { b.tile_hover } else { b.tile }); }
                 match g.map(|g| (g, 1.0)).or_else(|| self.guide.glyphs.get(&c).filter(|_| self.settings.ghosts).map(|g| (g, 0.2))) {
                     Some((g, fade)) => {
-                        let s = g.at(if fade < 1.0 { 400.0 } else { self.weight });
+                        let s = match &self.family { Some(f) if fade == 1.0 => f.at(g, self.weight), _ => g.at(400.0) };
                         let to = draw::to_screen(vec2((w - s.advance as f32 * size / 1000.0) / 2.0, tall * if on_stage && tall > 80.0 { 0.45 } else { 0.5 } + size * 0.27), size);
                         draw::fill(ui.painter(), r, &(to * outline::path(&s.outline)), if on && !on_stage { b.on_ink } else { b.ink.gamma_multiply(fade) });
                     }

@@ -680,6 +680,17 @@ fn pictures() {
             shot(&mut h, &format!("trap-{name}"));
         }
     };
+    let versions = || {
+        for kind in gutenberg_core::effect::KINDS.into_iter().skip(1) {
+            let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+            app(&mut h).project.seen = kind;
+            app(&mut h).styling = true;
+            app(&mut h).go(Tab::Family);
+            shot(&mut h, &format!("version-{}", kind.name()));
+            app(&mut h).project.made.insert(kind);
+            if kind == gutenberg_core::Kind::Block { app(&mut h).go(Tab::Letters); shot(&mut h, "version-letters"); app(&mut h).go(Tab::Export); shot(&mut h, "version-export"); }
+        }
+    };
     let whole = || {
         for (name, edges) in gutenberg_core::details::EDGES.map(|(n, e)| (n, gutenberg_core::Edges { on: true, ..e })) {
             let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
@@ -776,6 +787,7 @@ fn pictures() {
         s.spawn(layered);
         s.spawn(vectors);
         s.spawn(whole);
+        s.spawn(versions);
         s.spawn(details);
         s.spawn(scratch);
         s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));

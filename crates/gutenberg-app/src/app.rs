@@ -7,8 +7,9 @@ use crate::start::Start;
 use crate::theme;
 use crate::tools::{Path, Tool};
 use gutenberg_core::kurbo::{Affine, BezPath, Point, Rect as KRect, Shape as _};
+use gutenberg_core::effect::KINDS;
 use gutenberg_core::family::clean_weights;
-use gutenberg_core::{font, names, outline, sheet, sketch, Drawing, Drawings, Family, Project, WEIGHTS};
+use gutenberg_core::{font, names, outline, sheet, sketch, Drawing, Drawings, Family, Kind, Project, WEIGHTS};
 use egui::{vec2, Color32, Ui};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -312,12 +313,22 @@ impl App {
     }
 
     fn pack(&self, f: &Family, name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+        // Each version is a family of its own, and the plain one first.
+        let mut all = vec![];
+        for kind in KINDS.into_iter().filter(|k| self.project.made.contains(k) || self.project.made.is_empty() && *k == Kind::Plain) {
+            let name = if kind == Kind::Plain { name.to_string() } else { format!("{name} {}", kind.name()) };
+            all.extend(self.pack_one(&f.version(kind), &name)?);
+        }
+        Ok(all)
+    }
+
+    fn pack_one(&self, f: &Family, name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         let info = font::Info { name, designer: &self.project.designer };
         let ps = font::file_name(name);
         let ext = if self.format == Format::Ttf { "ttf" } else { "woff2" };
         let pack = |b: Vec<u8>| if self.format == Format::Ttf { Ok(b) } else { font::woff2(&b) };
         match self.what {
-            What::One if f.weights.len() > 1 => Ok(vec![(format!("{ps}-Variable.{ext}"), pack(font::variable(f, &info)?)?)]),
+            What::One if f.weights.len() > 1 && f.kind == Kind::Plain => Ok(vec![(format!("{ps}-Variable.{ext}"), pack(font::variable(f, &info)?)?)]),
             _ => WEIGHTS.iter().filter(|w| f.weights.contains(&w.1)).map(|(style, w, _)| Ok((format!("{ps}-{style}.{ext}"), pack(font::fixed(f, &info, *w)?)?))).collect(),
         }
     }
@@ -371,11 +382,11 @@ pub fn line(ui: &mut Ui, f: &Family, words: &str, weight: f64, align: f64, ink: 
     // As wide at every weight as the widest of them, so that the size holds still while the weight changes.
     let letters: Vec<(char, &gutenberg_core::Glyph)> = words.chars().filter_map(|c| Some((c, f.glyphs.get(&c)?))).collect();
     let after = |i: usize| letters.get(i + 1).map_or(0.0, |n| f.kern(letters[i].0, n.0, weight));
-    let width = |w: f64| (0..letters.len()).map(|i| letters[i].1.at(w).advance + after(i)).sum::<f64>();
+    let width = |w: f64| (0..letters.len()).map(|i| f.advance(letters[i].1, w) + after(i)).sum::<f64>();
     let mut path = BezPath::new();
     let mut x = 0.0;
     for (i, (_, g)) in letters.iter().enumerate() {
-        let s = g.at(weight);
+        let s = f.at(g, weight);
         path.extend((Affine::translate((x, 0.0)) * outline::path(&s.outline)).elements().iter().copied());
         x += s.advance + after(i);
     }

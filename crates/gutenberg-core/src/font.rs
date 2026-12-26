@@ -72,6 +72,7 @@ pub struct Info<'a> { pub name: &'a str, pub designer: &'a str }
 /// One weight, 200 to 900, as a TTF.
 pub fn fixed(f: &Family, info: &Info, weight: u16) -> Result<Vec<u8>, Error> { write(f, info, Some(weight)) }
 /// Every weight of the family in one TTF. With a single weight there is nothing to vary, so it is a plain font.
+/// Only the plain version can be: the others have other points in each weight.
 pub fn variable(f: &Family, info: &Info) -> Result<Vec<u8>, Error> { write(f, info, if let [one] = f.weights[..] { Some(one) } else { None }) }
 
 /// From the lightest to the heaviest weight of a family. A variable font starts at the Regular, or as near to it as it goes.
@@ -106,6 +107,7 @@ fn spaced(style: &str) -> String {
 }
 
 fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error> {
+    if weight.is_none() && f.kind != crate::effect::Kind::Plain { return Err(bad("only the plain version can be variable")); }
     let range = Range::of(f);
     let number = weight.unwrap_or(range.home);
     let style = WEIGHTS.iter().find(|w| w.1 == number).map_or("Regular", |w| w.0);
@@ -115,7 +117,7 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     let mut cuts: Vec<Vec<Cut>> = vec![];
     if weight.is_some() {
         cuts.push(cut(&[&blank])?);
-        for (_, g) in &glyphs { cuts.push(cut(&[&g.at(number as f64)])?); }
+        for (_, g) in &glyphs { cuts.push(cut(&[&f.at(g, number as f64)])?); }
     } else {
         cuts.push(cut(&[&blank, &blank, &blank])?);
         for (_, g) in &glyphs { cuts.push(cut(&[&g.at(range.home as f64), &g.at(range.low as f64), &g.at(range.high as f64)])?); }
