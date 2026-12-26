@@ -4,6 +4,7 @@
 use crate::draw;
 use crate::theme::{brand, medium};
 use gutenberg_core::kurbo::{CubicBez, ParamCurve, ParamCurveNearest, Point, Rect as KRect, Vec2 as KVec};
+use gutenberg_core::curve::{self, Hand};
 use gutenberg_core::outline::{self, tangent, Bend, Outline};
 use gutenberg_core::Mode;
 use egui::{pos2, vec2, Align2, Color32, Key, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
@@ -12,7 +13,8 @@ use std::collections::BTreeSet;
 type At = (usize, usize);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hold { Node(At), Handle(At, bool), Side(At, f64), /// A whole contour, taken by its inside.
+enum Hold { Node(At), /// Both handles, drawn out of a point anew.
+    Out(At), Handle(At, bool), Side(At, f64), /// A whole contour, taken by its inside.
     Body(usize), /// The box around whole shapes: which side or corner, as -1, 0 or 1 across and up.
     Grip(i8, i8), Turn, Frame, Page }
 
@@ -27,7 +29,9 @@ pub enum Align { Left, Centre, Right, Top, Middle, Bottom }
 
 /// Everything a button can do to what is picked. In one list, so that any of it can be tried on first.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Do { Corner, Smooth, Straight, Curved, Between, Clean, Remove, FlipAcross, FlipDown, TurnLeft, TurnRight, Align(Align), SpaceOut(bool), Soft(f64), Bend(Bend) }
+pub enum Do { Corner, Free, Smooth, Even, Auto, Straight, Curved, /// One curve through the points, going on from what is beside them.
+    Flow, /// Both handles of a curve with the same pull.
+    Balance, Between, Clean, Remove, FlipAcross, FlipDown, TurnLeft, TurnRight, Align(Align), SpaceOut(bool), Soft(f64), Bend(Bend) }
 
 #[derive(Clone)]
 struct Drag { hold: Hold, from: Point, screen: Pos2, before: Outline, turned: f64 }
@@ -49,6 +53,8 @@ pub struct Editor {
     /// How far what is in hand was turned and slanted since it was taken, in degrees.
     pub tilt: [f64; 2],
     boxed: bool,
+    /// Whether curves keep their form when a point beside them moves.
+    pub keeps: bool,
     /// Another choice of layers than the one there is, made on the page.
     pub ask: Option<Ask>,
     picked: BTreeSet<At>,
@@ -67,6 +73,8 @@ pub struct Lines {
     /// Whether keys are for the page: not while a window is over it or a path is being drawn.
     pub keys: bool,
     pub snap: bool,
+    /// Curves keep their form when a point beside them moves.
+    pub keeps: bool,
     /// Pulling a point makes its corner round instead of moving it.
     pub soften: bool,
     /// Whole shapes get a box to stretch and turn them by.
@@ -80,7 +88,7 @@ pub struct Lines {
 }
 
 impl Editor {
-    pub fn new(ch: char, end: usize, layers: Vec<usize>) -> Editor { Editor { ch, end, layers, outline: vec![], owner: vec![], rest: vec![], body: vec![], tilt: [0.0; 2], boxed: false, ask: None, picked: BTreeSet::new(), drag: None, view: None } }
+    pub fn new(ch: char, end: usize, layers: Vec<usize>) -> Editor { Editor { ch, end, layers, outline: vec![], owner: vec![], rest: vec![], body: vec![], tilt: [0.0; 2], boxed: false, keeps: true, ask: None, picked: BTreeSet::new(), drag: None, view: None } }
     /// The same place on the page, for another layer or weight of the letter.
     pub fn see_as(mut self, other: Option<Editor>) -> Editor { self.view = other.filter(|o| o.ch == self.ch).and_then(|o| o.view); self }
 
@@ -101,6 +109,8 @@ impl Editor {
 
     /// Moves and stretches the same into another box.
     pub fn set_frame(&mut self, from: KRect, to: KRect) {
+        // Only moved, it goes like a point that is pulled.
+        if (from.width() - to.width()).abs().max((from.height() - to.height()).abs()) < 1e-9 && self.any_picked() { let which = self.picked.clone(); return self.move_nodes(&which, to.origin() - from.origin()); }
         let k = |a: f64, b: f64| if a.abs() < 1e-6 { 1.0 } else { b / a };
         let (kx, ky) = (k(from.width(), to.width()), k(from.height(), to.height()));
         self.change(|p| Point::new(to.x0 + (p.x - from.x0) * kx, to.y0 + (p.y - from.y0) * ky));
@@ -112,7 +122,12 @@ impl Editor {
         let which: Vec<At> = self.outline.iter().enumerate().flat_map(|(c, o)| (0..o.len()).map(move |i| (c, i))).filter(|a| all || self.picked.contains(a)).collect();
         let old = self.outline.clone();
         for &a in &which { for out in [false, true] { if let Some(h) = handle(&old, a, out) { self.set_handle(a, out, f(h)); } } self.outline[a.0].nodes[a.1].p = f(old[a.0].nodes[a.1].p); }
+        // A curve all inside goes along as it is; one half inside is worked out again.
+        let edge: Vec<At> = which.iter().flat_map(|&a| { let (p, n) = self.neighbours(a); [p, a, n] }).filter(|&a| { let (p, n) = self.neighbours(a); ![p, a, n].iter().all(|k| all || self.picked.contains(k)) }).collect();
+        self.relax(edge);
     }
+
+    fn relax(&mut self, which: impl IntoIterator<Item = At>) { for (c, i) in which { self.outline[c].relax([i]); } }
 
     /// Turns or slants, in degrees: about the middle, and from the baseline up.
     pub fn turn(&mut self, by: f64) { if let Some(b) = self.frame() { let a = gutenberg_core::kurbo::Affine::rotate_about(by.to_radians(), b.center()); self.change(|p| a * p); } }
@@ -150,7 +165,13 @@ impl Editor {
     /// Does one of the things a button is for. `top` and `space` are what a single shape lines up with.
     pub fn act(&mut self, d: Do, top: f64, space: (f64, f64)) -> bool {
         match d {
-            Do::Corner | Do::Smooth => { for a in self.picked.clone() { if d == Do::Smooth { self.make_smooth(a) } else { self.make_corner(a) } } self.any_picked() }
+            Do::Corner | Do::Free | Do::Smooth | Do::Even | Do::Auto => {
+                if matches!(d, Do::Smooth | Do::Even | Do::Auto) { self.bend_corners(); }
+                for a in self.picked.clone() { self.make(a, d); } if d == Do::Auto { self.relax(self.picked.clone()); }
+                self.any_picked()
+            }
+            Do::Flow => self.make_flow(),
+            Do::Balance => self.balance(),
             Do::Straight | Do::Curved => self.set_curve(d == Do::Curved),
             Do::Between => self.add_points(),
             Do::Clean => self.clean(),
@@ -281,6 +302,13 @@ impl Editor {
     // What the buttons do. Each says whether anything changed.
 
     pub fn all_smooth(&self) -> bool { self.any_picked() && self.picked.iter().all(|&a| is_smooth(&self.outline, a)) }
+    /// What kind of point the picked ones are, when they are all the same.
+    pub fn kind(&self) -> Option<Do> {
+        let mut all = self.picked.iter().map(|&a| match self.outline[a.0].nodes[a.1].hand { Hand::Free => Do::Free, Hand::Even => Do::Even, Hand::Auto => Do::Auto, Hand::Drawn => if is_smooth(&self.outline, a) { Do::Smooth } else { Do::Corner } });
+        let first = all.next()?;
+        all.all(|k| k == first).then_some(first)
+    }
+    pub fn all_lines(&self) -> bool { let s = self.sides(); !s.is_empty() && s.iter().all(|&(c, i)| self.outline[c].is_line(i)) }
     pub fn all_curves(&self) -> bool { let s = self.sides(); !s.is_empty() && s.iter().all(|&(c, i)| self.outline[c].nodes[i].out.is_some()) }
 
     /// The sides between picked points; with a single point, the one after it.
@@ -293,6 +321,79 @@ impl Editor {
 
     fn at_end(&self, a: At) -> bool { self.outline[a.0].open && (a.1 == 0 || a.1 + 1 == self.outline[a.0].len()) }
 
+    /// Between two straight sides there is nothing to be smooth with yet, so both become curves. All at once, or it
+    /// would depend on which of several points comes first.
+    fn bend_corners(&mut self) {
+        let was = self.outline.clone();
+        for (c, i) in self.picked.clone() {
+            if self.at_end((c, i)) { continue; }
+            let before = (i + was[c].len() - 1) % was[c].len();
+            if !was[c].is_line(i) || !was[c].is_line(before) { continue; }
+            for k in [before, i] { let s = was[c].seg(k); self.outline[c].nodes[k].out = Some((s.p1, s.p2)); }
+        }
+    }
+
+    fn make(&mut self, a: At, kind: Do) {
+        let hand = match kind { Do::Free => Hand::Free, Do::Even => Hand::Even, Do::Auto => Hand::Auto, _ => Hand::Drawn };
+        match kind { Do::Free => {} Do::Corner => self.make_corner(a), _ => self.make_smooth(a) }
+        self.outline[a.0].nodes[a.1].hand = hand;
+        if kind == Do::Even { if let (Some(h), Some(g)) = (self.handle(a, false), self.handle(a, true)) {
+            let p = self.node(a);
+            let long = (p.distance(h) + p.distance(g)) / 2.0;
+            for (out, h) in [(false, h), (true, g)] { if p.distance(h) > 1e-3 { self.set_handle(a, out, p + (h - p).normalize() * long); } }
+        } }
+    }
+
+    /// One curve through the picked points. What is beside the first and the last stays, and the curve goes on from it.
+    fn make_flow(&mut self) -> bool {
+        if self.picked.len() == 1 { return self.act(Do::Auto, 0.0, (0.0, 0.0)); }
+        let sides: BTreeSet<At> = self.sides().into_iter().filter(|&a| self.picked.contains(&self.neighbours(a).1)).collect();
+        if sides.is_empty() { return false; }
+        for &(c, i) in &sides { let e = self.node(self.neighbours((c, i)).1); let n = &mut self.outline[c].nodes[i]; n.out = n.out.or(Some((n.p.lerp(e, 1.0 / 3.0), n.p.lerp(e, 2.0 / 3.0)))); }
+        let ends: BTreeSet<At> = sides.iter().flat_map(|&a| [a, self.neighbours(a).1]).collect();
+        // First the ways they go at the two ends, then the lengths, which go by both.
+        for &a in &ends {
+            let (before, after) = (self.neighbours(a).0, a);
+            let (inn, out) = (sides.contains(&before), sides.contains(&after));
+            let own = inn == out || self.at_end(a);
+            let n = &mut self.outline[a.0].nodes[a.1];
+            (n.soft, n.hand) = (0.0, if own { Hand::Auto } else { Hand::Drawn });
+            if own { continue; }
+            let p = self.node(a);
+            let way = if out { tangent(&self.outline[a.0].seg(before.1), true) } else { -tangent(&self.outline[a.0].seg(a.1), false) };
+            let long = self.handle(a, out).map_or(1.0, |h| p.distance(h)).max(1.0);
+            self.set_handle(a, out, p + way * long);
+        }
+        for &(c, i) in &sides {
+            let s = self.outline[c].seg(i);
+            self.outline[c].nodes[i].out = Some(curve::flow(s.p0, tangent(&s, false), s.p3, tangent(&s, true)));
+        }
+        self.relax(ends);
+        // The outer ends again, now that the ways of the points between them are known.
+        for &(c, i) in &sides {
+            let s = self.outline[c].seg(i);
+            self.outline[c].nodes[i].out = Some(curve::flow(s.p0, tangent(&s, false), s.p3, tangent(&s, true)));
+        }
+        true
+    }
+
+    /// Of the curves between the picked points, or on both sides of a point that is picked alone.
+    fn balance(&mut self) -> bool {
+        let mut sides: BTreeSet<At> = self.sides().into_iter().collect();
+        if !sides.iter().any(|&a| self.picked.contains(&self.neighbours(a).1)) { sides.extend(self.picked.iter().map(|&a| self.neighbours(a).0).filter(|a| a.1 < self.outline[a.0].sides())); }
+        sides.retain(|a| self.outline[a.0].nodes[a.1].out.is_some());
+        for &(c, i) in &sides {
+            let new = curve::balance(&self.outline[c].seg(i));
+            let next = self.neighbours((c, i)).1.1;
+            let nodes = &mut self.outline[c].nodes;
+            if nodes[i].out == Some(new) { continue; }
+            nodes[i].out = Some(new);
+            // They are no longer as long as the ones across, nor where they were worked out to be.
+            for k in [i, next] { if nodes[k].hand != Hand::Free { nodes[k].hand = Hand::Drawn; } }
+        }
+        !sides.is_empty()
+    }
+
     fn make_smooth(&mut self, a: At) {
         // The end of a line has nothing to go on into, and what is smooth has no corner.
         if self.at_end(a) { return; }
@@ -300,9 +401,6 @@ impl Editor {
         let (prev, next) = self.neighbours(a);
         let p = self.node(a);
         let (q, r) = (self.node(prev), self.node(next));
-        let third = |o: &mut Outline, s: At, e: Point| { let n = &mut o[s.0].nodes[s.1]; if n.out.is_none() { n.out = Some((n.p.lerp(e, 1.0 / 3.0), n.p.lerp(e, 2.0 / 3.0))); } };
-        // Between two straight sides there is nothing to be smooth with yet.
-        if self.outline[a.0].nodes[a.1].out.is_none() && self.outline[prev.0].nodes[prev.1].out.is_none() { third(&mut self.outline, a, r); third(&mut self.outline, prev, p); }
         let line_in = self.outline[prev.0].nodes[prev.1].out.is_none();
         let line_out = self.outline[a.0].nodes[a.1].out.is_none();
         let (i, o) = (self.handle(a, false), self.handle(a, true));
@@ -333,6 +431,7 @@ impl Editor {
             let n = &mut self.outline[c].nodes[i];
             n.out = if !curve { None } else { n.out.or(Some((n.p.lerp(e, 1.0 / 3.0), n.p.lerp(e, 2.0 / 3.0)))) };
         }
+        for &a in &sides { let b = self.neighbours(a).1; self.relax([a, b]); }
         !sides.is_empty()
     }
 
@@ -353,6 +452,9 @@ impl Editor {
             let (a, b) = (s.subsegment(0.0..t), s.subsegment(t..1.0));
             nodes[i].out = Some((a.p1, a.p2));
             nodes.insert(i + 1, outline::Node::new(b.p0, Some((b.p1, b.p2))));
+            // The curve stays what it was, so the handles beside it are now what they are and not what they were worked out to be.
+            let n = nodes.len();
+            for k in [i, (i + 2) % n] { if nodes[k].hand != Hand::Free { nodes[k].hand = Hand::Drawn; } }
         }
         (c, i + 1)
     }
@@ -385,6 +487,10 @@ impl Editor {
             self.outline[c].nodes[prev].out = Some((a.p0 + (a.p1 - a.p0) * ((la + lb) / la), b.p3 + (b.p2 - b.p3) * ((la + lb) / lb)));
         }
         self.outline[c].nodes.remove(i);
+        let i = if prev > i { prev - 1 } else { prev };
+        let next = self.neighbours((c, i)).1;
+        for (c, k) in [(c, i), next] { let n = &mut self.outline[c].nodes[k]; if n.hand == Hand::Even { n.hand = Hand::Drawn; } }
+        self.relax([(c, i), next]);
     }
 
     fn node(&self, (c, i): At) -> Point { self.outline[c].nodes[i].p }
@@ -396,15 +502,18 @@ impl Editor {
         if let Some(h) = &mut self.outline[at.0].nodes[at.1].out { if out { h.0 = to } else { h.1 = to } }
     }
 
-    /// Moves a handle, and swings the one across a smooth point with it. Beside a straight side it can only slide.
+    /// Moves a handle, and what goes together with it at that point. Beside a straight side it can only slide.
     fn pull(&mut self, before: &Outline, a: At, out: bool, to: Point, free: bool) {
         let p = self.node(a);
         let mut to = to;
-        if !free && is_smooth(before, a) {
+        let hand = before[a.0].nodes[a.1].hand;
+        // Broken once it stays so. What was worked out is from now on what it was pulled to.
+        if free { self.outline[a.0].nodes[a.1].hand = Hand::Free; } else if hand == Hand::Auto { self.outline[a.0].nodes[a.1].hand = Hand::Drawn; }
+        if !free && hand != Hand::Free && (hand == Hand::Even || is_smooth(before, a)) {
             match handle(before, a, !out) {
                 Some(other) => {
                     let d = p - to;
-                    let long = (other - before[a.0].nodes[a.1].p).hypot();
+                    let long = if hand == Hand::Even { d.hypot() } else { (other - before[a.0].nodes[a.1].p).hypot() };
                     if d.hypot() > 1e-6 { self.set_handle(a, !out, p + d.normalize() * long); }
                 }
                 None => {
@@ -415,13 +524,56 @@ impl Editor {
             }
         }
         self.set_handle(a, out, to);
+        // The curve is another one now, also for a point at its far end that goes by it.
+        let (q, r) = self.neighbours(a);
+        self.relax([q, r]);
+    }
+
+    /// How long the handles of a point are and which way they go, in degrees. Only of one that is picked alone.
+    pub fn arms(&self) -> Option<[Option<(f64, f64)>; 2]> {
+        let (1, Some(&a)) = (self.picked.len(), self.picked.first()) else { return None };
+        let p = self.node(a);
+        Some([false, true].map(|out| self.handle(a, out).map(|h| { let v = h - p; (v.hypot(), if v.hypot() < 1e-3 { 0.0 } else { v.y.atan2(v.x).to_degrees() }) })))
+    }
+    pub fn set_arm(&mut self, out: bool, long: f64, way: f64) {
+        let Some(&a) = self.picked.first() else { return };
+        let before = self.outline.clone();
+        let t = way.to_radians();
+        self.pull(&before, a, out, self.node(a) + KVec::new(t.cos(), t.sin()) * long.max(0.0), false);
+    }
+
+    /// Draws both handles out of a point, to `v` and as far the other way.
+    fn draw_out(&mut self, a: At, v: KVec) {
+        let (q, r) = self.neighbours(a);
+        let c = &mut self.outline[a.0];
+        for (i, e) in [(q.1, a.1), (a.1, r.1)] { if i < c.sides() { let e = c.nodes[e].p; let n = &mut c.nodes[i]; n.out = n.out.or(Some((n.p.lerp(e, 1.0 / 3.0), n.p.lerp(e, 2.0 / 3.0)))); } }
+        let n = &mut c.nodes[a.1];
+        (n.soft, n.hand) = (0.0, Hand::Drawn);
+        let p = n.p;
+        // The one pulled is the one on that side, or the curve would cross itself.
+        let on = if c.open && a.1 == 0 { r.1 } else { q.1 };
+        let along = if c.open && a.1 == 0 { c.nodes[on].p - p } else if c.open && a.1 + 1 == c.len() { p - c.nodes[on].p } else { c.nodes[r.1].p - c.nodes[q.1].p };
+        let v = if along.dot(v) < 0.0 { -v } else { v };
+        self.set_handle(a, true, p + v);
+        self.set_handle(a, false, p - v);
+        self.relax([q, r]);
     }
 
     fn move_nodes(&mut self, which: &BTreeSet<At>, d: KVec) {
+        let hit: BTreeSet<usize> = which.iter().map(|a| a.0).collect();
+        let was: Vec<(usize, outline::Contour)> = hit.into_iter().map(|c| (c, self.outline[c].clone())).collect();
         for &a in which {
             // Its handles go with it.
             for out in [false, true] { if let Some(h) = self.handle(a, out) { self.set_handle(a, out, h + d); } }
             self.outline[a.0].nodes[a.1].p += d;
+        }
+        for (c, was) in was {
+            let n = was.len();
+            let moved = |i: usize| which.contains(&(c, i));
+            // All of it moved is nothing to work out.
+            if (0..n).all(moved) { continue; }
+            if self.keeps { self.outline[c].follow(&was); }
+            self.outline[c].relax((0..n).filter(|&i| { let m = [moved((i + n - 1) % n), moved(i), moved((i + 1) % n)]; m.contains(&true) && m.contains(&false) }));
         }
     }
 
@@ -429,6 +581,7 @@ impl Editor {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, lines: &Lines, advance: (f64, f64)) -> bool {
         let b = brand(ui);
         self.boxed = lines.boxes;
+        self.keeps = lines.keeps;
         let resp = ui.interact(area, egui::Id::unique("points"), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("The points of {}", self.ch)));
         if self.view.is_none() {
@@ -472,11 +625,14 @@ impl Editor {
                 // A layer over the one in hand is taken straight away, without a click first.
                 if let (None, Some(Some(l)), false) = (near, self.over(p, reach as f64 / k), touch) { self.ask = Some(Ask::Take(l)); return false; }
                 let body = || self.inside(p).filter(|&c| !self.layers.is_empty() || self.is_whole(c)).map(Hold::Body);
+                // The ends can't gain curves, so there a point only moves.
+                let near = match near { Some(Hold::Node(a)) if alt && !lines.soften && self.end == 1 => Some(Hold::Out(a)), n => n };
                 let hold = near.or_else(body).unwrap_or(if touch { Hold::Page } else { Hold::Frame });
                 match hold {
                     // A whole shape in hand is every corner of it. Pulling one means that one, and Shift all of them.
                     Hold::Node(a) if lines.soften && !shift && self.is_whole(a.0) => self.picked = [a].into(),
                     Hold::Node(a) if !self.picked.contains(&a) => { if !shift { self.picked.clear(); } self.picked.insert(a); }
+                    Hold::Out(a) => self.picked = [a].into(),
                     Hold::Side(a, _) if !(self.picked.contains(&a) && self.picked.contains(&self.neighbours(a).1)) => {
                         if !shift { self.picked.clear(); }
                         let n = self.neighbours(a).1;
@@ -578,16 +734,18 @@ impl Editor {
                     self.move_nodes(&which, delta);
                     changed = true;
                 }
-                Hold::Handle(a, out) => {
+                Hold::Handle(..) | Hold::Out(_) => {
                     self.outline = d.before.clone();
-                    let start = handle(&d.before, a, out).unwrap_or(d.from);
+                    let (a, start) = match d.hold { Hold::Handle(a, out) => (a, handle(&d.before, a, out).unwrap_or(d.from)), Hold::Out(a) => (a, d.before[a.0].nodes[a.1].p), _ => unreachable!() };
                     let p = self.node(a);
                     let mut goal = start + delta;
-                    // Level and upright handles are what most curves want.
+                    // Level and upright handles are what most curves want. One let go on its point is put away in it.
                     let v = goal - p;
-                    if shift { goal = p + eight(v); } else if v.x.abs().min(v.y.abs()) < 4.0 / k { if v.x.abs() > v.y.abs() { goal.y = p.y } else { goal.x = p.x } }
-                    self.pull(&d.before, a, out, whole(goal), alt);
-                    changed = true;
+                    if v.hypot() < 5.0 / k { goal = p; } else if shift { goal = p + eight(v); } else if v.x.abs().min(v.y.abs()) < 4.0 / k { if v.x.abs() > v.y.abs() { goal.y = p.y } else { goal.x = p.x } }
+                    let goal = whole(goal);
+                    if let Hold::Handle(a, out) = d.hold { self.pull(&d.before, a, out, goal, alt); changed = true; } else if goal != p { self.draw_out(a, goal - p); changed = true; }
+                    let v = match d.hold { Hold::Handle(a, out) => self.handle(a, out).unwrap_or(goal), _ => goal } - p;
+                    if v.hypot() > 0.5 { said = Some(format!("{:.0}   {:.0}°", v.hypot(), v.y.atan2(v.x).to_degrees()).replace("-0°", "0°").replace('-', "−")); }
                 }
                 Hold::Side(a, t) => {
                     self.outline = d.before.clone();
@@ -732,11 +890,13 @@ impl Editor {
         for (g, h) in guides { p.line_segment([to(g), to(h)], Stroke::new(1.0, b.red)); }
         for a in self.shown_handles() {
             let at = self.node(a);
+            // What is worked out is quieter than what was pulled.
+            let red = if self.outline[a.0].nodes[a.1].hand == Hand::Auto { b.red.gamma_multiply(0.55) } else { b.red };
             for out in [false, true] {
                 if let Some(h) = self.handle(a, out) {
-                    p.line_segment([to(at), to(h)], Stroke::new(1.0, b.red));
+                    p.line_segment([to(at), to(h)], Stroke::new(1.0, red));
                     let hot = hover == Some(Hold::Handle(a, out));
-                    p.circle(to(h), if hot { 5.5 } else if touch { 5.5 } else { 4.0 }, b.card, Stroke::new(1.5, b.red));
+                    p.circle(to(h), if hot { 5.5 } else if touch { 5.5 } else { 4.0 }, b.card, Stroke::new(1.5, red));
                 }
             }
         }
@@ -748,8 +908,14 @@ impl Editor {
                 let r = if on || hover == Some(Hold::Node(a)) { 5.0 } else if crowded { 2.5 } else { 3.5 };
                 let (fill, line) = if on { (b.red, b.red) } else { (b.card, b.ink) };
                 let at = to(con.nodes[i].p);
-                // Round where it is smooth, square at a corner.
-                if is_smooth(&self.outline, a) { p.circle(at, r, fill, Stroke::new(1.5, line)); } else { p.rect(Rect::from_center_size(at, Vec2::splat(r * 2.0)), 0.0, fill, Stroke::new(1.5, line), egui::StrokeKind::Middle); }
+                // Round where it is smooth, with a dot in it when its handles are as long as each other, square where
+                // each side goes its own way, and on its tip where the handles are worked out.
+                let hand = con.nodes[i].hand;
+                if hand == Hand::Auto { let r = r * 1.35; p.add(egui::Shape::convex_polygon([(0.0, -r), (r, 0.0), (0.0, r), (-r, 0.0)].map(|d| at + vec2(d.0, d.1)).to_vec(), fill, Stroke::new(1.5, line))); }
+                else if hand == Hand::Even || (hand == Hand::Drawn && is_smooth(&self.outline, a)) {
+                    p.circle(at, r, fill, Stroke::new(1.5, line));
+                    if hand == Hand::Even && !crowded { p.circle_filled(at, r * 0.36, if on { b.card } else { line }); }
+                } else { p.rect(Rect::from_center_size(at, Vec2::splat(r * 2.0)), 0.0, fill, Stroke::new(1.5, line), egui::StrokeKind::Middle); }
             }
         }
         if self.drag.is_none() || matches!(self.drag, Some(Drag { hold: Hold::Grip(..) | Hold::Turn, .. })) {
@@ -930,6 +1096,154 @@ mod tests {
         assert!(go(Do::Smooth) && !go(Do::Corner));
     }
 
+    fn go(e: &mut Editor, d: Do) { assert!(e.act(d, 0.0, (0.0, 0.0)), "{d:?}"); }
+    fn arms(e: &Editor, a: At) -> (KVec, KVec) { let p = e.node(a); (e.handle(a, false).unwrap() - p, e.handle(a, true).unwrap() - p) }
+
+    #[test]
+    fn handles_go_together_as_they_are_told() {
+        let mut e = round();
+        let a = (0, 1);
+        let h = e.handle(a, true).unwrap();
+        let to = h + KVec::new(-40.0, 15.0);
+        let try_it = |e: &mut Editor, kind: Do| {
+            e.picked = [a].into();
+            go(e, kind);
+            assert_eq!(e.kind(), Some(kind));
+            let before = e.outline.clone();
+            let was = arms(e, a);
+            e.pull(&before, a, true, to, false);
+            (was, arms(e, a))
+        };
+        // By itself: the other doesn't move, and nothing did when it was chosen.
+        let old = e.outline[0].path();
+        let (was, now) = try_it(&mut e, Do::Free);
+        assert_eq!(was.0, now.0);
+        assert_eq!(round().outline[0].path().to_svg(), old.to_svg());
+        // Smooth: in line, as long as it was. Even: as long as the one pulled.
+        e = round();
+        let (was, now) = try_it(&mut e, Do::Smooth);
+        assert!((was.0.hypot() - now.0.hypot()).abs() < 1e-6 && now.0.cross(now.1).abs() < 1e-6 && (now.0.hypot() - now.1.hypot()).abs() > 5.0);
+        e = round();
+        let (_, now) = try_it(&mut e, Do::Even);
+        assert!((now.0 + now.1).hypot() < 1e-6);
+        assert_eq!(e.kind(), Some(Do::Even));
+        // One that was worked out is from now on what it was pulled to.
+        e = round();
+        try_it(&mut e, Do::Auto);
+        assert_eq!(e.kind(), Some(Do::Smooth));
+        // Broken with Alt it stays broken, also when it happens to be in line.
+        let before = e.outline.clone();
+        e.pull(&before, a, true, to, true);
+        assert_eq!(e.kind(), Some(Do::Free));
+    }
+
+    #[test]
+    fn worked_out_points_follow_the_ones_beside_them() {
+        let mut e = round();
+        e.pick_all();
+        go(&mut e, Do::Auto);
+        assert!((area(&e) / area(&round()) - 1.0).abs() < 1e-3);
+        let was = arms(&e, (0, 1));
+        e.move_nodes(&[(0, 0)].into(), KVec::new(60.0, 0.0));
+        let now = arms(&e, (0, 1));
+        assert!(now.1 != was.1 && now.0.cross(now.1).abs() < 1e-6);
+        assert!(e.outline[0].nodes.iter().all(|n| n.hand == Hand::Auto));
+        // The one across isn't beside it, and has nothing to follow.
+        assert_eq!(arms(&e, (0, 2)), arms(&{ let mut e = round(); e.pick_all(); go(&mut e, Do::Auto); e }, (0, 2)));
+        // A point more changes nothing, so its neighbours are as they were pulled.
+        let before = area(&e);
+        e.split((0, 0), 0.4);
+        assert!((area(&e) - before).abs() < 1e-6);
+        assert_eq!([e.outline[0].nodes[0].hand, e.outline[0].nodes[2].hand, e.outline[0].nodes[3].hand], [Hand::Drawn, Hand::Drawn, Hand::Auto]);
+    }
+
+    #[test]
+    fn a_curve_keeps_its_form_when_a_point_moves() {
+        // The right of a circle pulled out: an oval on that side, with handles as full as before.
+        let mut e = round();
+        let right = (0..4).find(|&i| e.node((0, i)).x > 99.0).unwrap();
+        let share = |e: &Editor| { let s = e.outline[0].seg(right); ((s.p1 - s.p0).y / (s.p3 - s.p0).y, (s.p2 - s.p3).x / (s.p0 - s.p3).x) };
+        let was = share(&e);
+        e.move_nodes(&[(0, right)].into(), KVec::new(100.0, 0.0));
+        let now = share(&e);
+        assert!((was.0 - now.0).abs() < 1e-6 && (was.1 - now.1).abs() < 1e-6, "{was:?} {now:?}");
+        assert!((0..4).all(|i| is_smooth(&e.outline, (0, i))));
+        // Unless that is put away.
+        let mut e = round();
+        e.keeps = false;
+        let far = e.outline[0].nodes[right].out.unwrap().1;
+        e.move_nodes(&[(0, right)].into(), KVec::new(100.0, 0.0));
+        assert_eq!(e.outline[0].nodes[right].out.unwrap().1, far);
+        // Moved as a whole nothing is worked out.
+        let mut e = round();
+        e.pick_all();
+        let all = e.picked.clone();
+        e.move_nodes(&all, KVec::new(7.0, 3.0));
+        assert!(e.outline[0].nodes.iter().zip(&round().outline[0].nodes).all(|(a, b)| (a.out.unwrap().1 - b.out.unwrap().1 - KVec::new(7.0, 3.0)).hypot() < 1e-9));
+    }
+
+    #[test]
+    fn several_points_are_smoothed_at_once() {
+        // All four corners of a square alike, whichever comes first.
+        for d in [Do::Smooth, Do::Even, Do::Auto] {
+            let mut e = boxes(&[(0.0, 0.0, 200.0, 200.0)]);
+            e.pick_all();
+            go(&mut e, d);
+            assert_eq!(e.kind(), Some(d));
+            let long: Vec<f64> = (0..4).flat_map(|i| { let (a, b) = arms(&e, (0, i)); [a.hypot(), b.hypot()] }).collect();
+            assert!(long.iter().all(|l| (l - long[0]).abs() < 1e-6), "{d:?} {long:?}");
+        }
+    }
+
+    #[test]
+    fn one_curve_through_the_points() {
+        // Over the top of a box: a half circle that goes on from both sides.
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 300.0)]);
+        let top: Vec<At> = (0..4).map(|i| (0, i)).filter(|&a| e.node(a).y > 200.0).collect();
+        e.picked = top.iter().copied().collect();
+        go(&mut e, Do::Flow);
+        let b = e.outline[0].bounds();
+        assert!((b.y1 - 350.0).abs() < 0.5, "{b:?}");
+        assert!(top.iter().all(|&a| is_smooth(&e.outline, a)));
+        assert_eq!(e.outline[0].nodes.iter().filter(|n| n.out.is_some()).count(), 1);
+        // Through all four: the circle they are on, for a square.
+        let mut e = boxes(&[(0.0, 0.0, 200.0, 200.0)]);
+        e.pick_all();
+        go(&mut e, Do::Flow);
+        assert!((area(&e).abs() - std::f64::consts::PI * 2e4).abs() < 100.0, "{}", area(&e));
+        assert_eq!(e.kind(), Some(Do::Auto));
+        // And through a line with two ends.
+        let mut e = Editor::new('o', 1, vec![0]);
+        e.load(outline::read(&gutenberg_core::kurbo::BezPath::from_svg("M0 0 L100 100 L200 0").unwrap(), true), vec![0]);
+        e.pick_all();
+        go(&mut e, Do::Flow);
+        assert!((e.outline[0].bounds().y1 - 100.0).abs() < 0.5 && is_smooth(&e.outline, (0, 1)));
+        // Two that aren't beside each other have nothing between them.
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 300.0)]);
+        e.picked = [(0, 0), (0, 2)].into();
+        assert!(!e.act(Do::Flow, 0.0, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn handles_come_out_of_a_corner_and_go_back() {
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 300.0)]);
+        e.picked = [(0, 1)].into();
+        let p = e.node((0, 1));
+        e.draw_out((0, 1), KVec::new(0.0, 50.0));
+        let (inn, out) = arms(&e, (0, 1));
+        assert!((inn + out).hypot() < 1e-9 && is_smooth(&e.outline, (0, 1)) && e.node((0, 1)) == p);
+        // By numbers, the other going along.
+        e.set_arm(true, 80.0, 180.0);
+        let [a, b] = e.arms().unwrap().map(|a| a.unwrap());
+        assert!((b.0 - 80.0).abs() < 1e-6 && (b.1.abs() - 180.0).abs() < 1e-6 && (a.0 - 50.0).abs() < 1e-6 && a.1.abs() < 1e-6);
+        // Balanced they are alike for each curve.
+        e.set_arm(true, 20.0, 180.0);
+        go(&mut e, Do::Balance);
+        let before = e.outline.clone();
+        go(&mut e, Do::Balance);
+        assert!(before[0].nodes.iter().zip(&e.outline[0].nodes).filter_map(|(a, b)| a.out.zip(b.out)).all(|(a, b)| a.0.distance(b.0) < 1e-6 && a.1.distance(b.1) < 1e-6));
+    }
+
     #[test]
     fn sides_turn_into_lines_and_back() {
         let mut e = round();
@@ -1018,7 +1332,7 @@ mod tests {
         e.load(outline::read(&gutenberg_core::kurbo::BezPath::from_svg("M0 0 L0 100 L100 100").unwrap(), true), vec![0]);
         assert_eq!(e.corners(), 1);
         e.pick_all();
-        for d in [Do::Smooth, Do::Corner, Do::Curved, Do::Straight, Do::Between, Do::FlipAcross] { assert!(e.act(d, 0.0, (0.0, 0.0))); assert!(e.outline[0].open); }
+        for d in [Do::Smooth, Do::Corner, Do::Curved, Do::Auto, Do::Even, Do::Free, Do::Balance, Do::Flow, Do::Straight, Do::Between, Do::FlipAcross] { assert!(e.act(d, 0.0, (0.0, 0.0))); assert!(e.outline[0].open); }
         assert_eq!(e.outline[0].len(), 5);
         e.picked = [(0, 0)].into();
         assert!(e.remove() && e.outline[0].len() == 4);

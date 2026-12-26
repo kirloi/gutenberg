@@ -132,7 +132,7 @@ impl App {
         let mut take = None;
         let mut look = None;
         // The end of the row keeps its room; the tools scroll when there is too little for all.
-        let (views, tools) = (6.0 * 32.0 + 15.0, ALL.len() as f32 * 32.0 + 45.0);
+        let (views, tools) = (7.0 * 32.0 + 15.0, ALL.len() as f32 * 32.0 + 45.0);
         let step = if r.width() > tools + views + 214.0 { 200.0 } else { 104.0 };
         let left = if phone { r } else { Rect::from_min_max(r.min, pos2(r.right() - views - step - 14.0, r.bottom())) };
         place(ui, "tools", left, |ui| egui::ScrollArea::horizontal().id_salt("tools").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| {
@@ -155,6 +155,7 @@ impl App {
                 let some = self.editor.is_some();
                 let toggle = |ui: &mut Ui, icon, name, on: bool| { if on { ui.painter().rect_filled(Rect::from_min_size(ui.cursor().min, vec2(32.0, 32.0)).shrink(1.0), crate::theme::ROUND, b.tile_hover); } icon_button(ui, icon, name, false, true).clicked() };
                 if toggle(ui, Icon::Snap, "Snap to lines and points", self.settings.snap) { self.settings.snap = !self.settings.snap; }
+                if toggle(ui, Icon::Balance, "Curves keep their form when a point moves", self.settings.keeps) { self.settings.keeps = !self.settings.keeps; }
                 for (icon, name, by) in [(Icon::Minus, "Further away", 0.8), (Icon::Fit, "The whole letter  F", 0.0), (Icon::Plus, "Closer", 1.25)] { if icon_button(ui, icon, name, false, some).clicked() { look = Some(by); } }
                 divide(ui);
                 if toggle(ui, Icon::PanelLeft, "Layers and letters", self.settings.left) { self.settings.left = !self.settings.left; }

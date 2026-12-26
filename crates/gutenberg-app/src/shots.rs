@@ -226,6 +226,66 @@ fn corners_turn_round_on_the_page_and_stay_corners() {
 }
 
 #[test]
+fn handles_are_pulled_out_go_alone_and_are_worked_out() {
+    let mut h = boxes(&[(0.0, 0.0, 300.0, 500.0)]);
+    let node = |h: &mut Harness<'static, Option<App>>, x: f64, y: f64| { let o = app(h).project.layers[&'n'][0].outline(); let i = o[0].nodes.iter().position(|n| n.p.distance((x, y).into()) < 1.0).unwrap(); (i, o) };
+    // Alt draws two handles out of a corner, alike.
+    let (from, to) = (spot(&mut h, 300.0, 500.0), spot(&mut h, 300.0, 400.0));
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+    pull(&mut h, from, to);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    let (i, o) = node(&mut h, 300.0, 500.0);
+    let (a, b) = (o[0].nodes[(i + 3) % 4].out.unwrap().1, o[0].nodes[i].out.unwrap().0);
+    assert!((a.x - 300.0).abs() < 1.0 && (b.x - 300.0).abs() < 1.0 && (a.y + b.y - 1000.0).abs() < 1.0 && (a.y - b.y).abs() > 150.0, "{a:?} {b:?}");
+    // Automatic is kept with the layer, and is there again after the file was closed.
+    press(&mut h, "Automatic");
+    let l = app(&mut h).project.layers[&'n'][0].clone();
+    assert_eq!(l.hands, vec![(0, i, gutenberg_core::curve::Hand::Auto)]);
+    let again: Layer = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+    assert!(again == l && again.outline() == l.outline());
+    // It follows a point beside it, and one step back is one step back.
+    let (from, to) = (spot(&mut h, 0.0, 500.0), spot(&mut h, 0.0, 620.0));
+    pull(&mut h, from, to);
+    let (_, now) = node(&mut h, 300.0, 500.0);
+    assert!(now[0].nodes[i].out != l.outline()[0].nodes[i].out && now[0].nodes[i].hand == gutenberg_core::curve::Hand::Auto);
+    app(&mut h).undo();
+    h.run_steps(2);
+    assert!(app(&mut h).project.layers[&'n'][0] == l);
+}
+
+#[test]
+fn space_and_heights_are_numbers_under_the_letter_and_beside_it() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).go(Tab::Draw);
+    app(&mut h).turn_to('n');
+    crate::app::shut(&h.ctx, &["Points", "Corners", "Place", "Space around", "Layers"]);
+    h.run_steps(3);
+    let sides = |h: &mut Harness<'static, Option<App>>| { let s = app(h).family.as_ref().unwrap().glyphs[&'n'].at(400.0); let b = outline::bounds(&s.outline).unwrap(); [b.x0, s.advance, s.advance - b.x1] };
+    let area = h.get_by_label("The points of n").rect();
+    let was = sides(&mut h);
+    // The three stand at the foot of the page whatever is pulled, and pulling one is that space and no other.
+    let at = |k: f32| pos2(area.center().x + k * 97.0 + 30.0, area.bottom() - 30.0);
+    let from = at(-1.0);
+    pull(&mut h, from, from + egui::vec2(40.0, 0.0));
+    let now = sides(&mut h);
+    assert!(now[0] > was[0] + 15.0 && (now[2] - was[2]).abs() < 0.01, "{was:?} {now:?}");
+    let from = at(0.0);
+    pull(&mut h, from, from + egui::vec2(40.0, 0.0));
+    let wide = sides(&mut h);
+    assert!(wide[1] > now[1] + 15.0 && (wide[0] - now[0]).abs() < 0.01 && (wide[2] - now[2] - (wide[1] - now[1])).abs() < 0.01, "{now:?} {wide:?}");
+    app(&mut h).undo();
+    app(&mut h).undo();
+    h.run_steps(2);
+    assert_eq!(sides(&mut h), was);
+    // One width for all: its width is the font's, and its space only moves it.
+    app(&mut h).project.mono = Some(600.0);
+    app(&mut h).project.add_room('n', 20.0, 0.0);
+    h.run_steps(2);
+    let m = sides(&mut h);
+    assert!((m[1] - 600.0).abs() < 0.01 && (m[0] - m[2] - 40.0).abs() < 0.01, "{m:?}");
+}
+
+#[test]
 fn a_button_shows_what_it_would_do_and_does_nothing_yet() {
     let mut h = boxes(&[(0.0, 0.0, 300.0, 500.0)]);
     crate::app::shut(&h.ctx, &["Layer", "Points", "Corners"]);
@@ -738,7 +798,8 @@ fn pictures() {
         shot(&mut h, "check-none");
     };
     let photo = || {
-        let bytes = std::fs::read(format!("{folder}/../photo1/300.jpg")).unwrap();
+        // Only where there is a photo to show.
+        let Ok(bytes) = std::fs::read(format!("{folder}/../photo1/300.jpg")) else { return };
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         app(&mut h).files.0.send(Ok(crate::platform::Picked { name: "Notebook.jpg".into(), bytes: bytes.clone(), path: None })).unwrap();
         shot(&mut h, "photo");
@@ -747,6 +808,55 @@ fn pictures() {
         let mut h = open(quiet(), [390.0, 780.0], egui::Theme::Dark, true);
         app(&mut h).files.0.send(Ok(crate::platform::Picked { name: "Notebook.jpg".into(), bytes, path: None })).unwrap();
         shot(&mut h, "photo-phone");
+    };
+    let handles = || {
+        for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+            let mut h = open(quiet(), [1280.0, 900.0], theme, true);
+            let p = app(&mut h).new_project();
+            app(&mut h).make(p, Begin::Draw);
+            app(&mut h).add_layer(path("Path", "M100 0 L200 0 L200 300 C200 400 260 500 380 500 C520 500 560 400 560 300 L560 0 L460 0 L460 280 C460 350 430 410 370 410 C300 410 280 380 200 260 L100 500 Z"));
+            h.run_steps(3);
+            let at = spot(&mut h, 380.0, 500.0);
+            click(&mut h, pos2(at.x + 260.0, at.y - 90.0));
+            app(&mut h).chosen = vec![0];
+            h.run_steps(2);
+            click(&mut h, at);
+            h.hover_at(pos2(640.0, 880.0));
+            shot(&mut h, &format!("handles-smooth-{name}"));
+            press(&mut h, "Even");
+            h.hover_at(pos2(640.0, 880.0));
+            shot(&mut h, &format!("handles-even-{name}"));
+            press(&mut h, "Pick all");
+            press(&mut h, "Automatic");
+            h.hover_at(pos2(640.0, 880.0));
+            shot(&mut h, &format!("handles-auto-{name}"));
+            app(&mut h).undo();
+            h.run_steps(2);
+            press(&mut h, "Pick all");
+            let to = h.get_by_label("One curve").rect().center();
+            h.hover_at(to);
+            shot(&mut h, &format!("handles-peek-{name}"));
+        }
+    };
+    let measured = || {
+        for (name, size) in [("wide", [1280.0, 900.0]), ("phone", [390.0, 780.0])] {
+            let mut h = open(quiet(), size, egui::Theme::Light, true);
+            app(&mut h).go(Tab::Draw);
+            app(&mut h).turn_to('h');
+            crate::app::shut(&h.ctx, &["Points", "Place", "Layers"]);
+            shot(&mut h, &format!("room-{name}"));
+            let m = app(&mut h).family.as_ref().unwrap().metrics;
+            app(&mut h).project.set_heights(&m, &gutenberg_core::Metrics { x_height: m.x_height + 70.0, ascender: m.ascender + 40.0, ..m });
+            shot(&mut h, &format!("room-high-{name}"));
+            app(&mut h).editor.as_mut().unwrap().pick_all();
+            app(&mut h).project.add_room('h', -60.0, 200.0);
+            shot(&mut h, &format!("room-pulled-{name}"));
+            app(&mut h).styling = true;
+            shot(&mut h, &format!("room-every-{name}"));
+            app(&mut h).go(Tab::Family);
+            app(&mut h).words = "Hamburgefonts".into();
+            shot(&mut h, &format!("room-family-{name}"));
+        }
     };
     let suggested = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
@@ -929,6 +1039,8 @@ fn pictures() {
         s.spawn(joined);
         s.spawn(suggested);
         s.spawn(photo);
+        s.spawn(handles);
+        s.spawn(measured);
         s.spawn(checks);
         s.spawn(paper);
         s.spawn(details);

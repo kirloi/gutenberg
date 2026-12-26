@@ -12,7 +12,7 @@ use gutenberg_core::details::{dress, edge, EDGES, SERIFS};
 use gutenberg_core::kurbo::{BezPath, Rect as KRect, Shape as _};
 use gutenberg_core::outline::{self, Bend, Outline};
 use gutenberg_core::effect::KINDS;
-use gutenberg_core::{family, names, Blocks, Cap, Edges, Effects, Kind, Layer, Line, Metrics, Mode, Serifs, Side, Tip, Traps, Trim};
+use gutenberg_core::{family, names, Blocks, Cap, Edges, Effects, Kind, Layer, Line, Metrics, Mode, Serifs, Tip, Traps, Trim};
 use crate::window::place;
 
 /// What the page knows about the letter on it.
@@ -187,13 +187,18 @@ impl App {
         if let (Some(e), Some(1)) = (editor.as_mut().filter(|e| !e.outline.is_empty()), here.end) {
             if fold(ui, "Points", "Points", None) {
                 let some = e.any_picked();
-                let (smooth, curves) = (e.all_smooth(), e.all_curves());
+                let (kind, curves, lines) = (e.kind(), e.all_curves(), e.all_lines());
                 let mut every = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 16.0) / 5.0;
+                    for (icon, name, d, what) in POINTS { let r = ui.add_enabled_ui(some, |ui| icon_tile(ui, icon, name, kind == Some(d), w)).inner.on_hover_text(what); if some { hit(r, d); } }
+                });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let w = (ui.available_width() - 28.0) / 8.0;
                     for (icon, name, d, on, what) in [
-                    [(Icon::Sharp, "Corner", Some(Do::Corner), !smooth, "Each side goes its own way"), (Icon::Smooth, "Smooth", Some(Do::Smooth), smooth, "One side goes on into the other"), (Icon::Side, "Straight", Some(Do::Straight), !curves, "The sides between the points"), (Icon::Curve, "Curved", Some(Do::Curved), curves, "The sides between the points")],
+                    [(Icon::Side, "Straight", Some(Do::Straight), lines, "The sides between the points"), (Icon::Curve, "Curved", Some(Do::Curved), curves, "The sides between the points"), (Icon::Flow, "One curve", Some(Do::Flow), false, "Smooth through all the points, going on from what is beside them"), (Icon::Balance, "Balance", Some(Do::Balance), false, "Both handles of a curve pull alike")],
                     [(Icon::AddPoint, "Add", Some(Do::Between), false, "One more between the points"), (Icon::LosePoint, "Remove", Some(Do::Remove), false, "The shape closes over it"), (Icon::Clean, "Clean up", Some(Do::Clean), false, "As few points as the shape needs, where a curve turns"), (Icon::Every, "Pick all", None, false, "Ctrl A")],
                     ].into_iter().flatten() {
                             let can = some || matches!(d, None | Some(Do::Clean));
@@ -203,6 +208,14 @@ impl App {
                     }
                 });
                 if every { e.pick_all(); }
+                if let Some(arms) = e.arms() {
+                    let half = (ui.available_width() - 6.0) / 2.0;
+                    for (out, name, arm) in [(false, "In", arms[0]), (true, "Out", arms[1])] {
+                        let Some((mut long, mut way)) = arm else { continue };
+                        let new = ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; number(ui, name, &mut long, half) | number(ui, "Angle", &mut way, half) }).inner;
+                        if new { e.set_arm(out, long, way); said.changed = true; }
+                    }
+                }
                 if !some { note(ui, "Pick points on the page first, by a click or with a frame around them."); }
             }
             if e.corners() > 0 && fold(ui, "Corners", "Corners", None) {
@@ -254,10 +267,11 @@ impl App {
             }
         } }
         if here.end == Some(1) && fold(ui, "Space around", "Space around", None) { self.room(ui, c); }
+        if fold(ui, "Heights", "Heights", None) { self.heights(ui); }
         self.details(ui, c);
         let touched = self.project.edits.contains_key(&c) || self.project.thin_fixes.contains_key(&c) || self.project.heavy_fixes.contains_key(&c);
         if self.chosen.is_empty() && touched && button(ui, "Back to the drawing", true).clicked() { said.forget = true; }
-        if !here.phone { ui.add_space(4.0); note(ui, "Shift click picks one more. Double-click a side to add a point, a point to make it smooth. Shift keeps to 45° and 90°, Alt breaks a smooth point. Hold Space to see the letter alone."); }
+        if !here.phone { ui.add_space(4.0); note(ui, "Shift click picks one more. Double-click a side to add a point, a point to make it smooth. Shift keeps to 45° and 90°. With Alt a handle moves by itself, and a point gives new ones. Hold Space to see the letter alone."); }
     }
 
     /// The layer in hand, or the several. Gives back what the button under the pointer would make.
@@ -354,14 +368,47 @@ impl App {
 
     /// The space at the sides of one letter.
     pub fn room(&mut self, ui: &mut Ui, c: char) {
-        let mut s = self.project.sides.get(&c).copied().unwrap_or_default();
-        let l = fader(ui, "Room at left", &signed(s.left), &mut s.left, -80.0..=80.0, 0.0, 36.0).changed();
-        let r = fader(ui, "Room at right", &signed(s.right), &mut s.right, -80.0..=80.0, 0.0, 36.0).changed();
-        if l || r { s = Side { left: s.left.round(), right: s.right.round() }; if s == Side::default() { self.project.sides.remove(&c); } else { self.project.sides.insert(c, s); } }
+        self.room_numbers(ui, c);
+        if self.project.sides.contains_key(&c) && button(ui, "Back to its own space", true).on_hover_text("As it was worked out from the white at its sides").clicked() { self.project.sides.remove(&c); }
+    }
+
+    /// The space at the left of a letter, all it takes, and the space at its right: to pull or to type.
+    pub fn room_numbers(&mut self, ui: &mut Ui, c: char) {
+        let Some(s) = self.family.as_ref().and_then(|f| f.glyphs.get(&c)).filter(|g| !g.built).map(|g| g.at(self.weight)) else { return };
+        let Some(b) = outline::bounds(&s.outline) else { return };
+        let was = [b.x0, s.advance, s.advance - b.x1];
+        let mut now = was;
+        let mono = self.project.mono.is_some();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let w = (ui.available_width() - 8.0) / 3.0;
+            // The words where there is room for them.
+            let short = w < 88.0;
+            for ((name, what), v) in [("Left", "Space before the letter, in every weight"), ("Width", if mono { "What each letter of the font takes" } else { "All the letter takes, with its space. More goes to the right" }), ("Right", "Space after the letter, in every weight")].into_iter().zip(&mut now) {
+                ui.scope(|ui| number(ui, if short { &name[..1] } else { name }, v, w)).response.on_hover_text(what);
+            }
+        });
+        let d = [now[0] - was[0], now[1] - was[1], now[2] - was[2]];
+        if d[1] != 0.0 { if let Some(w) = &mut self.project.mono { *w = (*w + d[1]).clamp(100.0, 2000.0); } else { self.project.add_room(c, 0.0, d[1].max(b.x1 - s.advance - 400.0)); } }
+        if d[0] != 0.0 || d[2] != 0.0 { self.project.add_room(c, d[0], d[2]); }
+    }
+
+    /// The font's heights. Whoever changes one wants the letters there too.
+    fn heights(&mut self, ui: &mut Ui) {
+        let m = self.project.heights.on(self.family.as_ref().map_or(Metrics::default(), |f| f.metrics));
+        let mut to = m;
+        // The longest word has a minus after it.
+        let wide = ui.available_width() - 6.0;
+        for (a, b) in [(("Ascender", &mut to.ascender), ("Capitals", &mut to.cap)), (("x-height", &mut to.x_height), ("Descender", &mut to.descender))] {
+            ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; number(ui, a.0, a.1, wide * 0.47); number(ui, b.0, b.1, wide * 0.53); });
+        }
+        if to != m { self.project.set_heights(&m, &to); }
+        note(ui, "For every letter. What is drawn follows, and its strokes stay as thick.");
     }
 
     /// What goes for every letter: the part of the inspector that is always the same.
     pub fn style(&mut self, ui: &mut Ui) {
+        if fold(ui, "Heights", "Heights", None) { self.heights(ui); }
         let p = &mut self.project;
 
         if fold(ui, "Every shape", "Shape", None) {
@@ -425,6 +472,13 @@ impl App {
 }
 
 /// Where it is and how large, and how far it was turned and slanted since it was taken in hand.
+/// How the two handles of a point go together.
+const POINTS: [(Icon, &str, Do, &str); 5] = [
+    (Icon::Sharp, "Corner", Do::Corner, "Each side goes its own way"), (Icon::Free, "Free handles", Do::Free, "Each handle moves by itself, and the shape stays as it is"),
+    (Icon::Smooth, "Smooth", Do::Smooth, "In one line, each as long as you like"), (Icon::Equal, "Even", Do::Even, "In one line and as long as each other"),
+    (Icon::Auto, "Automatic", Do::Auto, "Worked out from the points beside it, also when they move"),
+];
+
 fn place_numbers(ui: &mut Ui, e: &mut Editor, shift: f64) -> bool {
     let half = (ui.available_width() - 6.0) / 2.0;
     let Some(f) = e.frame() else { return false };

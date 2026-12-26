@@ -28,6 +28,8 @@ pub struct Settings {
     pub wanted: Wanted,
     // While drawing.
     pub snap: bool,
+    /// Curves keep their form when a point beside them moves.
+    pub keeps: bool,
     pub names: bool,
     pub paper: bool,
     pub ghosts: bool,
@@ -43,7 +45,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { look: Look::System, size: 1.0, start: true, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
+        Settings { look: Look::System, size: 1.0, start: true, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, keeps: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
     }
 }
 
@@ -74,7 +76,7 @@ const KEYS: [(&str, &[(&str, &str)]); 5] = [
     ("Files", &[("New family", "Ctrl N"), ("Open", "Ctrl O"), ("Save the project", "Ctrl S"), ("Export", "Ctrl E"), ("Settings", "Ctrl ,"), ("Undo, redo", "Ctrl Z, Ctrl Shift Z")]),
     ("Tools", &[("Select", "V"), ("Round corners", "C"), ("Hand", "H"), ("Pen", "P"), ("Line", "N"), ("Pencil", "B"), ("Box, oval, triangle, pill", "R, O, T, L"), ("Star, ring, arch", "S, G, A"), ("Knife", "K"), ("Measure", "M")]),
     ("The page", &[("The letter alone, as printed", "Hold Space"), ("See the whole letter", "F"), ("Only the page, or the panels too", "\\"), ("Copy, cut, paste, twice", "Ctrl C, X, V, D")]),
-    ("Points", &[("Move by 1, or further", "Arrows, Shift"), ("Level, upright or halfway", "Shift"), ("Break a smooth point", "Alt"), ("Pick everything, then every layer", "Ctrl A"), ("One more shape", "Shift click"), ("Remove points or whole shapes", "Delete, Backspace"), ("Let go", "Esc")]),
+    ("Points", &[("Move by 1, or further", "Arrows, Shift"), ("Level, upright or halfway", "Shift"), ("One handle by itself", "Alt pull it"), ("New handles out of a point", "Alt pull the point"), ("Pick everything, then every layer", "Ctrl A"), ("One more shape", "Shift click"), ("Remove points or whole shapes", "Delete, Backspace"), ("Let go", "Esc")]),
     ("Kerning", &[("From gap to gap", "← →"), ("Through the weights", "↑ ↓"), ("Kern by 10", "Alt ← →"), ("Kern by 1", "Alt Shift ← →")]),
 ];
 
@@ -159,6 +161,7 @@ impl App {
                         toggle(ui, "Letters still to draw in grey", "Shown in Inter, to see what goes where and to draw over.", &mut s.ghosts);
                         section(ui, "By hand", None);
                         toggle(ui, "Snap", "Points stop at the font’s lines and level with other points.", &mut s.snap);
+                        toggle(ui, "Curves keep their form", "When a point moves, the handles of the curves beside it move in proportion.", &mut s.keeps);
                         fader(ui, "Shift and an arrow move by", &format!("{:.0} units", s.leap), &mut s.leap, 2.0..=50.0, 10.0, 38.0);
                         s.leap = s.leap.round();
                     }

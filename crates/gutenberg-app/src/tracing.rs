@@ -91,7 +91,7 @@ impl App {
 
     /// Shapes of any size as a layer of the letter that is open, on the baseline and as tall as letters like it are.
     fn put_in(&mut self, p: BezPath) {
-        let m = self.family.as_ref().map_or(Default::default(), |f| f.metrics);
+        let m = self.project.heights.on(self.family.as_ref().map_or(Default::default(), |f| f.metrics));
         let c = self.letter;
         let (low, top) = (if "gpqyj".contains(c) { m.descender } else { 0.0 }, if !c.is_lowercase() { m.cap } else if "bdfhklt".contains(c) { m.ascender } else { m.x_height });
         let b = p.bounding_box();

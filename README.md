@@ -20,13 +20,14 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **Parts that letters share.** Put a stem or an arch on other letters and it stays one part: change it in n, and h, m and u follow. Each can stand somewhere else, or be flipped.
 - **Lined up.** Align points and shapes with each other, or one shape with the letter and its lines, and give three or more the same room between them.
 - **Blocks.** Start a square, monospaced font from a few numbers, from thin lines to solid blocks with slits.
-- **Spaced for you.** By the white at the sides of each letter, with room to correct it.
+- **Spaced for you.** By the white at the sides of each letter. Its width and the space left and right stand at the foot of the page, to pull or to type.
+- **Heights as numbers.** Change the x-height, the capitals, the ascender or the descender, and every letter follows with its strokes as thick as before.
 - **Corners that stay corners.** Pull a corner to round it, bevel it, scoop it out or notch it. It follows the curves beside it, and can be changed or taken back at any time.
 - **Lines with a thickness.** Draw the middle of a stroke with the line, the pen or by hand, then set how thick it is, how it ends and turns, and how thin a broad pen makes it one way. Any layer can grow or shrink all around.
 - **Tools for letters.** Pen, line, pencil, box, oval, triangle, pill, star, ring, arch, a knife that makes two of one, and a measure that gives every stem and gap it crosses. Shift keeps to 45° and 90°. A box around each shape stretches and turns it.
 - **See it first.** Hold the pointer on a button and the page shows what it would do. Hold Space and the letter is alone, black on white, or white on black in the dark.
 - **To and from other apps.** Copy a shape as SVG, and paste SVG code copied in another app.
-- **Points and curves by hand.** Pull a point, a handle, the curve itself or a whole side. Smooth stays smooth, and everything snaps to the font’s lines. Black and Extra Light can be touched up on their own.
+- **Points and curves by hand.** Pull a point, a handle, the curve itself or a whole side. A point is a corner, smooth, even, or worked out from the ones beside it, and each handle can go alone. Curves keep their form when a point moves, one click draws a single curve through several points, and everything snaps to the font’s lines. Black and Extra Light can be touched up on their own.
 - **Kern by writing.** Write anything and pull the gaps, or work through the list of pairs. á and ã follow a, unless you say otherwise.
 - **Kern once, check eight times.** Set a pair in Regular and the other weights follow, a little less in Extra Light and more in Black. See all eight under each other, and set by hand the ones your eye disagrees with.
 - **Kerning by itself.** Every pair is kerned by how its letters meet, and follows them when they change. Set the ones your eye disagrees with, and those stay yours.

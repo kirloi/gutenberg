@@ -4,9 +4,10 @@ use crate::blocks::Blocks;
 use crate::share::Tie;
 use crate::effect::{Effects, Kind};
 use crate::details::{dress, edge, Edges, Own, Serifs, Traps, Without};
+use crate::heights::refit;
 use crate::kerning::Kerning;
 use crate::names;
-use crate::outline::{self, Contour, Corners, Ink, Outline};
+use crate::outline::{self, Contour, Corners, Hands, Ink, Outline};
 use crate::shape::{self, Line};
 use crate::sketch::{Drawing, Drawings};
 use crate::weight::{self, median, weigh, Metrics, Recipe, Trim, HEAVY, SAME, THIN};
@@ -47,6 +48,8 @@ pub struct Project {
     /// The stem at each end, as a share of the Regular's.
     pub thin: f64,
     pub heavy: f64,
+    /// Heights decided by hand, for every letter.
+    pub heights: crate::heights::Heights,
     /// Space between letters, 1 being what the drawing asks for.
     pub spacing: f64,
     pub thin_trims: BTreeMap<char, Trim>,
@@ -58,6 +61,8 @@ pub struct Project {
     pub edits: BTreeMap<char, String>,
     /// Their corners that aren't sharp.
     pub corners: BTreeMap<char, Corners>,
+    /// Their points whose handles go together in a way of their own.
+    pub hands: BTreeMap<char, Hands>,
     /// Points moved at the ends only: how far each went from where the engine put it.
     pub thin_fixes: BTreeMap<char, Fix>,
     pub heavy_fixes: BTreeMap<char, Fix>,
@@ -125,6 +130,8 @@ pub struct Layer {
     pub on: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub corners: Corners,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hands: Hands,
     /// A thickness for the path, which is then the middle of a stroke and not the edge of a shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<Line>,
@@ -137,7 +144,7 @@ pub struct Layer {
 }
 fn is_zero(v: &f64) -> bool { *v == 0.0 }
 
-impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], line: None, grow: 0.0, tie: None } } }
+impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], hands: vec![], line: None, grow: 0.0, tie: None } } }
 
 impl Layer {
     pub fn new(name: impl Into<String>, o: &[Contour], mode: Mode) -> Layer { let mut l = Layer { name: name.into(), mode, ..Layer::default() }; l.set(o); l }
@@ -145,9 +152,10 @@ impl Layer {
     pub fn outline(&self) -> Outline {
         let mut o = BezPath::from_svg(&self.path).map(|p| outline::read(&p, self.line.is_some())).unwrap_or_default();
         outline::set_corners(&mut o, &self.corners);
+        outline::set_hands(&mut o, &self.hands);
         o
     }
-    pub fn set(&mut self, o: &[Contour]) { self.path = outline::path(o).to_svg(); self.corners = outline::corners(o); }
+    pub fn set(&mut self, o: &[Contour]) { self.path = outline::path(o).to_svg(); self.corners = outline::corners(o); self.hands = outline::hands(o); }
     /// What it covers, with everything done to it.
     pub fn shape(&self) -> Outline { shape::finish(&self.outline(), self.line.as_ref(), self.grow) }
 }
@@ -178,10 +186,10 @@ pub struct Letter { pub path: String, pub board: Option<(f64, f64)> }
 impl Default for Project {
     fn default() -> Self {
         Project {
-            name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
+            name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, heights: Default::default(), spacing: 1.0,
             leave: BTreeSet::new(), italic: Default::default(), thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
-            layers: BTreeMap::new(), parts: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            layers: BTreeMap::new(), parts: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), hands: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(), effects: Effects::default(), seen: Kind::Plain, made: [Kind::Plain].into(),
         }
     }
@@ -215,9 +223,18 @@ impl Project {
         Edges { on: e.on && !self.without.get(&c).is_some_and(|w| w.edges), ..e }
     }
 
+    /// More room beside a letter, or less, in every weight. Where all are as wide it moves in its width instead.
+    pub fn add_room(&mut self, c: char, left: f64, right: f64) {
+        let s = self.sides.entry(c).or_default();
+        if self.mono.is_some() { let d = left - right; s.left += d; s.right -= d; } else { s.left += left; s.right += right; }
+        for v in [&mut s.left, &mut s.right] { *v = (*v * 100.0).round() / 100.0; }
+        if *s == Side::default() { self.sides.remove(&c); }
+    }
+
     /// Back to the drawing. Says whether there was anything to forget.
     pub fn forget_points(&mut self, c: char) -> bool {
         self.corners.remove(&c);
+        self.hands.remove(&c);
         let edited = self.edits.remove(&c).is_some();
         let (a, b) = (self.thin_fixes.remove(&c).is_some(), self.heavy_fixes.remove(&c).is_some());
         edited || a || b
@@ -226,12 +243,15 @@ impl Project {
     pub fn drawing(&self, c: char) -> Option<Outline> {
         let mut o = outline::from_path(&BezPath::from_svg(self.edits.get(&c)?).ok()?);
         if let Some(k) = self.corners.get(&c) { outline::set_corners(&mut o, k); }
+        if let Some(k) = self.hands.get(&c) { outline::set_hands(&mut o, k); }
         Some(o)
     }
     pub fn draw(&mut self, c: char, o: &[Contour]) {
         self.edits.insert(c, outline::path(o).to_svg());
         let k = outline::corners(o);
         if k.is_empty() { self.corners.remove(&c); } else { self.corners.insert(c, k); }
+        let k = outline::hands(o);
+        if k.is_empty() { self.hands.remove(&c); } else { self.hands.insert(c, k); }
     }
 
     /// Takes a letter's drawing away for good. One made from numbers can only be put away.
@@ -381,6 +401,8 @@ impl Family {
         let same_drawings = before.filter(|(p, _)| p.letters == project.letters);
         let lined = same_drawings.map_or_else(|| { let mut n = vec![]; (line_up(project, &mut n).unwrap_or_default(), n) }, |(_, f)| f.work.lined.clone());
         let (mut regular, mut notes) = lined.clone();
+        // As drawn they have their own heights, and the font may have others.
+        if project.heights != Default::default() && !regular.is_empty() { let (a, b) = { let m = measure(&regular); (m, project.heights.on(m)) }; for (c, o) in &mut regular { *o = refit(*c, o, &a, &b); } }
         for c in project.edits.keys() {
             if let Some(o) = same_drawings.filter(|(p, _)| p.edits.get(c) == project.edits.get(c) && p.corners.get(c) == project.corners.get(c)).and_then(|(_, f)| f.drawn.get(c)) { regular.insert(*c, o.clone()); continue; }
             let Some(o) = project.drawing(*c) else { continue };
@@ -390,7 +412,10 @@ impl Family {
         // Letters from numbers fill the places where nothing was drawn, and bring their own weights.
         let made = project.blocks.as_ref().map(|b| b.make(project.thin, project.heavy)).unwrap_or_default();
         let mut own: BTreeMap<char, [Outline; 3]> = BTreeMap::new();
+        // Of these the small ones have their height already.
+        let (a, b) = { let m = Metrics { x_height: project.blocks.map_or(0.0, |b| b.x_height), ascender: CAP, cap: CAP, ..Metrics::default() }; (m, Metrics { x_height: m.x_height, descender: m.descender, ..project.heights.on(m) }) };
         for (c, all) in made {
+            let all = all.map(|o| refit(c, &o, &a, &b));
             if regular.contains_key(&c) { continue; }
             regular.insert(c, all[1].clone());
             if !project.layers.get(&c).is_some_and(|l| l.iter().any(|l| l.on && l.mode != Mode::Guide)) { own.insert(c, all); }
@@ -407,11 +432,11 @@ impl Family {
             stacked.insert(*c, (o, said));
         }
         if regular.is_empty() { return None; }
-        let mut metrics = measure(&regular);
+        let mut metrics = project.heights.on(measure(&regular));
         let (width, contrast) = (project.width.clamp(0.4, 2.0), project.contrast.clamp(0.15, 1.5));
         if width != 1.0 || contrast != 1.0 {
             for (c, o) in &mut regular { if !own.contains_key(c) { *o = resize(*c, o, &metrics, width, contrast); } }
-            metrics = measure(&regular);
+            metrics = project.heights.on(measure(&regular));
         }
         let thin = THIN.to_stem(project.thin.clamp(0.3, 0.95));
         let heavy = HEAVY.to_stem(project.heavy.clamp(1.05, 3.0));

@@ -58,6 +58,8 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 
 - A layer keeps the points as drawn. Beside them are its `corners` (contour, point, size, kind), a `line` and `grow`. `Layer::shape` puts them on, before the layer meets the others. Files without them open as before.
 - A corner is cut by length along both sides, so it follows curves. Two corners on one side share it when they are too large for it (`outline::softened`).
+- How a point's two handles go together (`hands`: contour, point, kind) is kept in the same way. Without one, handles are together while they are in one line.
+- `curve.rs` works handles out. Automatic points take the direction of the circle through them and their neighbours, and lengths after Hobby (1986). A curve whose end moves keeps each handle's share of the way to where the two handle lines meet; an S goes by how far it runs each handle's way.
 - A line is stroked by kurbo and joined by its winding, so it has no holes where it crosses itself. A broad pen is a round one seen from the side: the path is turned and stretched, stroked, and put back.
 - The pencil fits as few curves as stay near the hand, after Schneider (1990), with a corner where it turns sharply. The knife crosses the shape with each half of the plane.
 
@@ -71,6 +73,11 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - Given only Inter's Regular, the Black made here covers the same area as the one drawn by hand by 91% on average (shared area over total area, 62 letters and digits). Fira Sans: 89%. Poppins Bold: 87%. Inter and Fira Sans were also among the families measured, so expect a little less from others.
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
+
+## Heights
+
+- Heights are measured from the letters until one is set by hand (`heights`). Then letters from a file are refitted each time they are read, and points and layers changed here once, when the height changes, so the page always shows the points as they are.
+- A refit moves what is at a line with it, as deep as a lying stroke, and stretches only what is between. Dots and dashes keep their shape. Points stay the same ones in the same order.
 
 ## Ligatures and alternates
 

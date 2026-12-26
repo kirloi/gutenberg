@@ -1,9 +1,11 @@
 pub mod blocks;
 pub mod check;
+pub mod curve;
 pub mod details;
 pub mod effect;
 pub mod family;
 pub mod font;
+pub mod heights;
 pub mod italic;
 pub mod kerning;
 pub mod names;

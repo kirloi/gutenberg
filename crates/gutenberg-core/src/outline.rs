@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveExtrema, PathEl, Point, Rect, Shape, Vec2};
+use crate::curve::Hand;
 
 /// What takes the place of a sharp corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -18,6 +19,8 @@ pub struct Node {
     /// How large its corner is, 0 for a sharp one. The point itself stays where the corner would be.
     pub soft: f64,
     pub bend: Bend,
+    /// How its two handles go together.
+    pub hand: Hand,
 }
 
 impl Node { pub fn new(p: Point, out: Option<(Point, Point)>) -> Node { Node { p, out, ..Node::default() } } }
@@ -153,6 +156,17 @@ pub fn corners(o: &[Contour]) -> Corners {
 
 pub fn set_corners(o: &mut [Contour], all: &Corners) {
     for &(c, i, soft, bend) in all { if let Some(n) = o.get_mut(c).and_then(|c| c.nodes.get_mut(i)) { n.soft = soft.clamp(0.0, 5000.0); n.bend = bend; } }
+}
+
+/// The points whose handles go together in a way of their own: contour, point and how. Beside the path like the corners.
+pub type Hands = Vec<(usize, usize, Hand)>;
+
+pub fn hands(o: &[Contour]) -> Hands {
+    o.iter().enumerate().flat_map(|(c, k)| k.nodes.iter().enumerate().filter(|n| n.1.hand != Hand::Drawn).map(move |(i, n)| (c, i, n.hand))).collect()
+}
+
+pub fn set_hands(o: &mut [Contour], all: &Hands) {
+    for &(c, i, hand) in all { if let Some(n) = o.get_mut(c).and_then(|c| c.nodes.get_mut(i)) { n.hand = hand; } }
 }
 
 /// The outline with its corners as they were asked for. Curves are followed as well as straight sides, and

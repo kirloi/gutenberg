@@ -10,7 +10,8 @@ use crate::tools::Tool;
 use crate::window::{group, place};
 use egui::{pos2, vec2, Rect, Sense, Stroke, Ui};
 use gutenberg_core::kurbo::{Affine, Point};
-use gutenberg_core::{family, outline, sheet, Layer, Metrics, Mode};
+use gutenberg_core::curve::Hand;
+use gutenberg_core::{family, heights, outline, sheet, Layer, Metrics, Mode};
 
 /// What a layer was drawn as, for as long as it keeps the name; or what it does, when it isn't just added.
 fn shape_of(l: &Layer) -> Icon {
@@ -216,7 +217,7 @@ impl App {
     pub fn points(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
         let b = brand(ui);
         let c = self.letter;
-        let m = self.family.as_ref().map_or(Metrics::default(), |f| f.metrics);
+        let m = self.project.heights.on(self.family.as_ref().map_or(Metrics::default(), |f| f.metrics));
         let typing = ui.ctx().text_edit_focused();
         if self.over.is_none() && !typing { self.clipboard(ui, &m); }
         let g = self.family.as_ref().and_then(|f| f.glyphs.get(&c)).cloned();
@@ -230,7 +231,7 @@ impl App {
         let mut changed = false;
         let shift = g.as_ref().map_or([0.0; 3], |g| g.shift);
         // A letter still to draw is there as a shadow, on a page of its width, to draw over.
-        let ghost = self.guide.glyphs.get(&c).filter(|_| g.is_none() && layers == 0 && self.settings.ghosts).map(|g| g.at(400.0));
+        let ghost = self.guide.glyphs.get(&c).filter(|_| g.is_none() && layers == 0 && self.settings.ghosts).map(|g| { let s = g.at(400.0); if self.project.heights == Default::default() { s } else { family::Shape { outline: heights::refit(c, &s.outline, &self.guide.metrics, &m), ..s } } });
         let advance = |i: usize| g.as_ref().map_or((0.0, ghost.as_ref().map_or(600.0, |s| s.advance)), |g| (-g.shift[i], g.masters[i].advance - g.shift[i]));
         // Shown under the points when the finished letter is more than what is being edited.
         let same_size = self.project.width == 1.0 && self.project.contrast == 1.0;
@@ -244,7 +245,7 @@ impl App {
         // One shape alone goes up to where letters like this one end.
         let top = if !c.is_lowercase() { m.cap } else if "bdfhklþß".contains(c) { m.ascender } else { m.x_height };
         let lines = Lines { keys: free, at: vec![m.descender.round(), 0.0, m.x_height, m.cap, m.ascender], under, cuts: mode == Some(Mode::Cut), soften: self.tool == Tool::Corner, boxes: self.tool == Tool::Select, peek: self.trial.take().filter(|_| end == Some(1)),
-            names: if self.settings.names && !phone { &["Descender", "Baseline", "x-height", "Capitals", "Ascender"] } else { &[] }, snap: self.settings.snap, paper: self.settings.paper, leap: self.settings.leap };
+            names: if self.settings.names && !phone { &["Descender", "Baseline", "x-height", "Capitals", "Ascender"] } else { &[] }, snap: self.settings.snap, keeps: self.settings.keeps, paper: self.settings.paper, leap: self.settings.leap };
         // Space shows the letter alone, as it will be printed. A button gone to with Tab keeps the key to itself.
         let focus = ui.memory(|m| m.focused());
         let alone = !typing && self.over.is_none() && focus.is_none_or(|f| ["points", "tool", "alone"].iter().any(|k| f == egui::Id::unique(*k))) && ui.input(|i| i.key_down(egui::Key::Space));
@@ -254,7 +255,12 @@ impl App {
         if let Some(end) = end {
             let old = self.editor.take();
             // The Regular is edited as it was left; the ends as the engine and earlier moves made them.
-            let drawing = if end != 1 { g.as_ref().map(|g| g.plain[end].clone()).unwrap_or_default() } else if self.project.bare.contains(&c) { vec![] } else {
+            let drawing = if end != 1 {
+                let mut o = g.as_ref().map(|g| g.plain[end].clone()).unwrap_or_default();
+                // Handles go together as in the Regular, but for ones worked out: here they are where the weight put them.
+                if let Some(r) = self.project.drawing(c).filter(|r| r.len() == o.len() && r.iter().zip(&o).all(|(a, b)| a.len() == b.len())) { outline::set_hands(&mut o, &outline::hands(&r).into_iter().filter(|h| h.2 != Hand::Auto).collect()); }
+                o
+            } else if self.project.bare.contains(&c) { vec![] } else {
                 self.project.drawing(c).or_else(|| self.family.as_ref()?.drawn.get(&c).cloned()).unwrap_or_default()
             };
             let all: &[Layer] = if end == 1 { self.project.layers.get(&c).map_or(&[], |l| l) } else { &[] };
@@ -307,6 +313,14 @@ impl App {
                 for &y in &lines.at { p.hline(stage.x_range(), base - (y * k) as f32, Stroke::new(1.0, b.ink.gamma_multiply(0.16))); }
                 draw::fill(&p, stage, &path, b.ink);
             }
+        }
+        // At the foot of the page: the space the letter has at each side, and its width.
+        if !alone && picks && g.as_ref().is_some_and(|g| !g.built) {
+            // Always in the same place: under a pointer that pulls a number, nothing should move.
+            let bar = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - 30.0), vec2(300f32.min(stage.width() - 16.0), 42.0));
+            let _ = ui.interact(bar, egui::Id::unique("room bar"), Sense::click_and_drag());
+            floating(ui.painter(), bar, &b);
+            place(ui, "room", bar.shrink(5.0), |ui| self.room_numbers(ui, c));
         }
         if phone && !alone {
             for (by, x, word, icon) in [(-1, stage.left() + 26.0, "Previous letter", Icon::Left), (1, stage.right() - 26.0, "Next letter", Icon::Right)] {
@@ -373,14 +387,14 @@ fn print(ui: &mut Ui, stage: Rect, path: &gutenberg_core::kurbo::BezPath) -> Opt
 }
 
 fn point_bar(ui: &mut Ui, stage: Rect, e: &mut Editor) -> bool {
-    let bar = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - 30.0), vec2(212.0, 42.0));
+    let bar = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - 82.0), vec2(294.0, 42.0));
     floating(ui.painter(), bar, &brand(ui));
     let _ = ui.interact(bar, egui::Id::unique("point bar"), Sense::click_and_drag());
     let mut hit = None;
     place(ui, "point actions", bar.shrink(5.0), |ui| ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
         let (smooth, curves) = (e.all_smooth(), e.all_curves());
-        for (icon, name, d, on) in [(Icon::Smooth, "Smooth", if smooth { Do::Corner } else { Do::Smooth }, smooth), (Icon::Curve, "Curve", if curves { Do::Straight } else { Do::Curved }, curves), (Icon::AddPoint, "Add", Do::Between, false), (Icon::LosePoint, "Remove", Do::Remove, false)] { if icon_word(ui, icon, name, on, false) { hit = Some(d); } }
+        for (icon, name, d, on) in [(Icon::Smooth, "Smooth", if smooth { Do::Corner } else { Do::Smooth }, smooth), (Icon::Auto, "Automatic", Do::Auto, e.kind() == Some(Do::Auto)), (Icon::Flow, "One curve through them", Do::Flow, false), (Icon::Curve, "Curve", if curves { Do::Straight } else { Do::Curved }, curves), (Icon::AddPoint, "Add", Do::Between, false), (Icon::LosePoint, "Remove", Do::Remove, false)] { if icon_word(ui, icon, name, on, false) { hit = Some(d); } }
         divide(ui);
         for (icon, name, d) in [(Icon::FlipAcross, "Flip left to right", Do::FlipAcross), (Icon::FlipDown, "Turn upside down", Do::FlipDown)] { if icon_word(ui, icon, name, false, false) { hit = Some(d); } }
     }));

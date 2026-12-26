@@ -29,7 +29,7 @@ fn same(a: &[Contour], b: &[Contour]) -> bool {
         let n = b.len();
         let near = |a: &Contour, from: usize| (0..n).all(|i| {
             let (p, q) = (&a.nodes[i], &b.nodes[(i + from) % n]);
-            p.p.distance(q.p) < 0.02 && (p.soft - q.soft).abs() < 0.02 && (p.soft <= 0.0 || p.bend == q.bend)
+            p.p.distance(q.p) < 0.02 && (p.soft - q.soft).abs() < 0.02 && (p.soft <= 0.0 || p.bend == q.bend) && p.hand == q.hand
                 && match (p.out, q.out) { (None, None) => true, (Some(p), Some(q)) => p.0.distance(q.0) < 0.02 && p.1.distance(q.1) < 0.02, _ => false }
         });
         let back = a.reversed();

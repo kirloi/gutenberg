@@ -471,7 +471,7 @@ const LEAST: f64 = 0.38;
 const TURN: f64 = 0.0;
 
 /// Handles for a curve whose ends moved: new directions `nu` and `nv`, same fullness.
-fn handles(old: &CubicBez, a: Point, b: Point, nu: Vec2, nv: Vec2) -> (Point, Point) {
+pub(crate) fn handles(old: &CubicBez, a: Point, b: Point, nu: Vec2, nv: Vec2) -> (Point, Point) {
     let (u, v) = (tangent(old, false), tangent(old, true));
     let (la, lb) = ((old.p1 - old.p0).hypot(), (old.p3 - old.p2).hypot());
     // Both handles point to where the end directions cross; how far towards it is the curve's fullness.
@@ -488,7 +488,7 @@ fn handles(old: &CubicBez, a: Point, b: Point, nu: Vec2, nv: Vec2) -> (Point, Po
 }
 
 /// For each contour, the piece of the glyph it belongs to (the stem of an i, its dot) and that piece's box.
-fn parts(g: &[Contour]) -> Vec<(usize, kurbo::Rect)> {
+pub(crate) fn parts(g: &[Contour]) -> Vec<(usize, kurbo::Rect)> {
     let boxes: Vec<_> = g.iter().map(Contour::bounds).collect();
     (0..g.len()).map(|i| {
         let home = (0..g.len()).filter(|&j| g[j].area() > 0.0 && holds(boxes[j].inflate(0.5, 0.5), boxes[i]))
