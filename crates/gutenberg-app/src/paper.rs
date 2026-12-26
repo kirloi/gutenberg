@@ -16,15 +16,16 @@ pub enum Words { English, Portuguese, Spacing, Own }
 /// What is on the sheet.
 pub struct Test { pub page: Page, pub words: Words, pub own: String, pub size: f64, pub leading: f64, /// White on black.
     pub night: bool, /// Every page goes in the file, and not only the one seen.
-    pub all: bool }
-impl Default for Test { fn default() -> Test { Test { page: Page::Text, words: Words::English, own: String::new(), size: 11.0, leading: 1.4, night: false, all: true } } }
+    pub all: bool, /// Other forms of letters to set it in.
+    pub forms: std::collections::BTreeSet<u8> }
+impl Default for Test { fn default() -> Test { Test { page: Page::Text, words: Words::English, own: String::new(), size: 11.0, leading: 1.4, night: false, all: true, forms: Default::default() } } }
 
 impl App {
     fn rows(&self, f: &Family, page: Page) -> Vec<Row> {
         let t = &self.test;
         let spaced;
         let words = match t.words { Words::English => proof::ENGLISH, Words::Portuguese => proof::PORTUGUESE, Words::Spacing => { spaced = proof::spacing(f); &spaced } Words::Own => if t.own.trim().is_empty() { &self.words } else { &t.own } };
-        proof::page(f, &self.guide, &Look { name: &self.project.name, words, weight: self.weight, size: t.size, leading: t.leading }, page)
+        proof::page(f, &self.guide, &Look { name: &self.project.name, words, weight: self.weight, size: t.size, leading: t.leading, forms: &t.forms }, page)
     }
 
     /// What was asked for, as a PDF or as pictures.
@@ -86,6 +87,12 @@ impl App {
                 fader(ui, "Line height", &percent(t.leading), &mut t.leading, 1.0..=2.0, 1.4, 34.0);
             }
             if self.project.italic.on { choice(ui, &mut self.leaning, &[(false, "Upright"), (true, "Italic")]); }
+            let there = self.family.as_ref().map(|f| f.forms()).unwrap_or_default();
+            if !there.is_empty() {
+                heading(ui, "Alternates");
+                for row in there.into_iter().collect::<Vec<_>>().chunks(2) { ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; let w = (ui.available_width() - 6.0) / 2.0; for n in row { let on = t.forms.contains(n); if tile(ui, &crate::forms::set(*n), on, w).clicked() { if on { t.forms.remove(n); } else { t.forms.insert(*n); } } } }); }
+                ui.add_space(2.0);
+            }
             choice(ui, &mut t.night, &[(false, "Black on white"), (true, "White on black")]);
             heading(ui, "Save");
             choice(ui, &mut t.all, &[(true, "All pages"), (false, "This page")]);

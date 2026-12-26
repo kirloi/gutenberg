@@ -170,10 +170,14 @@ impl App {
         self.check_letter(ui);
         if here.phone && fold(ui, "Layers", "Layers", None) { let was = self.chosen.clone(); let old = self.project.layers.get(&c).cloned(); self.layer_actions(ui); said.deed |= was != self.chosen || old.as_ref() != self.project.layers.get(&c); self.layer_list(ui); }
         if here.built {
-            let base = names::base(c);
+            let base = names::under(c);
             note(ui, "Made from its letter and its accent. Change those, or draw it.");
-            if button(ui, &format!("Go to {base}"), true).clicked() { said.letter = Some(base); }
+            if button(ui, &format!("Go to {}", names::label(base)), true).clicked() { said.letter = Some(base); }
             return;
+        }
+        if names::is_form(c) {
+            note(ui, &crate::forms::what_it_is(c));
+            if button(ui, "Remove it", true).on_hover_text("The letters it came from stay.").clicked() { self.project.forget_form(c); said.letter = Some(names::first(c)); return; }
         }
         // The one thing to do, and the one the pointer is on.
         let (mut go, mut hot): (Option<Do>, Option<Do>) = (None, None);
@@ -242,7 +246,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| for w in ends { if button(ui, &weight_name(w), true).clicked() { said.weight = Some(w); } });
             }
             Some(1) => {}
-            Some(e) => if fold(ui, "Weight", &format!("{c} in {}", weight_name(self.weight)), None) {
+            Some(e) => if fold(ui, "Weight", &format!("{} in {}", names::label(c), weight_name(self.weight)), None) {
                 let trims = if e == 0 { &mut self.project.thin_trims } else { &mut self.project.heavy_trims };
                 let mut t = trims.get(&c).copied().unwrap_or_default();
                 let x = fader(ui, "Stroke", &percent(t.stroke), &mut t.stroke, 0.4..=1.6, 1.0, 36.0).changed();

@@ -72,6 +72,12 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
 
+## Ligatures and alternates
+
+A joined letter or another form of a letter is kept under a character like every letter is, from the two planes that Unicode leaves free for own use. The character is worked out from what it stands for (`names::joined`, `names::another`), and back, so no list has to be kept, and layers, weights, kerning and undo need to know nothing of them. In a font these characters never appear. `font::forms` writes rules instead: `liga` for the joined ones, `ss01` to `ss20` and `swsh` for the other forms, and `salt` with all forms of a letter. The five usual ligatures also get the old characters U+FB00 to U+FB04. `Family::write` does in the app what the rules do elsewhere.
+
+Joined letters begin as a layer for each letter. In the other weights they are made as wide as their letters are there side by side, and at their sides they are spaced and kerned like the letter that stands there.
+
 ## Italics
 
 `italic.rs` slants each of the three masters and then corrects it. Where an edge runs along a way that the slant stretches, the stroke there gets thinner, and where it is pressed together, thicker. How much is known from the direction alone, and how thick the stroke was is measured across it. Each edge goes back by half of the difference, points move with the edges at both sides of them, and handles get longer or shorter so that the middle of a curve gets there too. No point is added, so italics can vary like the upright letters. Room and kerning stay as they are. In the font they are a family of their own that names itself as the italic of the other: name table, OS/2, head, post, caret and STAT.

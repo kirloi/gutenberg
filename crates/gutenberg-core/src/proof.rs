@@ -21,6 +21,8 @@ pub struct Look<'a> {
     /// Of the text, in points, and from line to line as a share of it.
     pub size: f64,
     pub leading: f64,
+    /// Which other forms of letters to use, by number.
+    pub forms: &'a std::collections::BTreeSet<u8>,
 }
 
 /// Letters in a row, each at its own place from the left of the paper; `y` is the baseline, from the top.
@@ -47,7 +49,7 @@ fn cast(f: &Family, c: char) -> Option<char> {
 
 /// One line without breaks, and how wide it came to.
 fn line(f: &Family, words: &str, weight: f64, size: f64) -> (Vec<(char, f64)>, f64) {
-    let all: Vec<char> = words.chars().filter_map(|c| cast(f, c)).collect();
+    let all: Vec<char> = f.write(&words.chars().filter_map(|c| cast(f, c)).collect::<String>(), &Default::default());
     let mut x = 0.0;
     let row = all.iter().enumerate().map(|(i, &c)| {
         let at = x;
@@ -89,6 +91,9 @@ impl Sheet<'_> {
 
 /// What is on a page. `labels` is the font its notes are set in.
 pub fn page(f: &Family, labels: &Family, look: &Look, page: Page) -> Vec<Row> {
+    // The words are written in the forms asked for once, and set from there.
+    let words: String = f.write(look.words, look.forms).into_iter().collect();
+    let look = &Look { words: &words, ..*look };
     let mut s = Sheet { f, labels, look, rows: vec![] };
     let (w, bottom) = (PAPER.0 - EDGE * 2.0, PAPER.1 - EDGE);
     let weight = WEIGHTS.iter().find(|k| k.1 as f64 == look.weight).map_or(format!("{:.0}", look.weight), |k| k.0.replace("Extra", "Extra ").replace("Semi", "Semi "));

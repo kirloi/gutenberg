@@ -3,6 +3,7 @@ mod app;
 mod checks;
 mod draw;
 mod edit;
+mod forms;
 mod inspect;
 mod kern;
 mod layers;

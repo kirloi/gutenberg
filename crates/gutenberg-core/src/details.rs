@@ -120,7 +120,7 @@ pub struct Own { pub serifs: Option<Serifs>, pub traps: Option<Traps>, pub edges
 
 /// The three masters with their details on.
 pub fn dress(ch: char, plain: &[Outline; 3], m: &Metrics, bars: [f64; 3], serifs: &Serifs, traps: &Traps) -> [Outline; 3] {
-    let plan = plan(ch, &plain[1], m, serifs.on, traps);
+    let plan = plan(crate::names::plain(ch), &plain[1], m, serifs.on, traps);
     if plan.iter().all(Vec::is_empty) { return plain.clone(); }
     std::array::from_fn(|k| {
         let ink = Ink::new(&plain[k]);

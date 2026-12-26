@@ -329,7 +329,7 @@ fn pages_to_test_a_font_by() {
     assert!(words.starts_with("nnanoaoo nnbnoboo"), "{words}");
     let mut pages = vec![];
     for (page, name) in PAGES { for (words, size) in [(proof::ENGLISH, 11.0), (proof::PORTUGUESE, 24.0), (words.as_str(), 6.0), ("", 11.0), ("Immeasurablylongwordwithoutanyspaceinitatall", 24.0)] {
-        let rows = proof::page(&f, &f, &Look { name: "Sample Sans", words, weight: 400.0, size, leading: 1.4 }, page);
+        let rows = proof::page(&f, &f, &Look { name: "Sample Sans", words, weight: 400.0, size, leading: 1.4, forms: &Default::default() }, page);
         for r in &rows {
             assert!(r.y > 0.0 && r.y < PAPER.1 - 20.0, "{name}: a row at {}", r.y);
             assert!(r.letters.iter().all(|l| l.1 >= 20.0 && (l.1 < PAPER.0 || words.starts_with("Imm"))), "{name}");
@@ -395,4 +395,71 @@ fn italics_lean_without_looking_pushed_over() {
     let v = font::variable(&good, &info).unwrap();
     let r = FontRef::new(&v).unwrap();
     assert_eq!(r.stat().unwrap().design_axes().unwrap().len(), 2);
+}
+
+#[test]
+fn letters_join_and_have_other_forms() {
+    use gutenberg_core::names::{self, another, joined, label, of, other, parts, SWASH};
+    // A character says what it is, there and back, and none is taken for another.
+    let mut seen = std::collections::HashSet::new();
+    for s in ["fi", "ffi", "Th", "->", "===", "___", "!!", "~~", "zz", "aaa"] { let c = joined(s).unwrap(); assert_eq!(parts(c).unwrap().iter().collect::<String>(), s); assert!(seen.insert(c) && other(c).is_none()); }
+    for c in ['a', 'ã', 'Z', '~', '&'] { for n in 1..=SWASH { let k = another(c, n).unwrap(); assert_eq!(other(k), Some((c, n))); assert!(seen.insert(k) && parts(k).is_none()); } }
+    assert!(joined("fãi").is_none() && joined("f").is_none() && joined("ABC").is_none() && joined("four").is_none() && another('€', 1).is_none() && another('a', 22).is_none() && another(' ', 1).is_none());
+    assert_eq!([of(joined("ffi").unwrap()), of(another('a', 1).unwrap()), of(another('Q', SWASH).unwrap()), label(another('a', 1).unwrap())], ["f_f_i", "a.ss01", "Q.swsh", "a form 2"]);
+    for (name, c) in [("f_i", joined("fi")), ("fi", joined("fi")), ("T_h", joined("Th")), ("a.alt", another('a', 1)), ("a.ss03", another('a', 3)), ("Q.swsh", another('Q', SWASH)), ("to", None), ("logo_left", None), ("a.ss99", None), (".", Some('.')), ("_", Some('_')), ("period.ss01", another('.', 1))] { assert_eq!(names::to_char(name), c, "{name}"); }
+
+    let mut p = sample();
+    p.kerning.set("oV", 2, -40.0);
+    p.kerning.set("iV", 2, -30.0);
+    p.kerning.set("Vf", 2, -20.0);
+    let f = Family::build(&p).unwrap();
+    let (fi, ffi, a2, qs) = (joined("fi").unwrap(), joined("ffi").unwrap(), another('a', 1).unwrap(), another('Q', SWASH).unwrap());
+    for c in [fi, ffi, a2, qs] { p.begin_form(&f, c).unwrap(); }
+    p.begin_form(&f, another('o', 1).unwrap()).unwrap();
+    assert!(p.begin_form(&f, joined("f~").unwrap()).is_err() || f.glyphs.contains_key(&'~'));
+    let g = Family::build(&p).unwrap();
+    // It starts out as wide as its letters were side by side, in every weight nearly, and looks like them.
+    for (c, s) in [(fi, "fi"), (ffi, "ffi"), (a2, "a"), (qs, "Q")] {
+        for w in [200.0, 400.0, 900.0] {
+            let was = s.chars().map(|c| f.glyphs[&c].at(w).advance).sum::<f64>();
+            let now = g.glyphs[&c].at(w).advance;
+            println!("{s} {w}: {was:.1} {now:.1}");
+            assert!((was - now).abs() < if s.len() == 1 { 1.0 } else if w == 400.0 { 4.0 } else { was * 0.035 }, "{s} {w}: {was} {now}");
+        }
+    }
+    for k in 0..3 { let (a, b) = (&g.glyphs[&a2].masters[k].outline, &f.glyphs[&'a'].masters[k].outline); let (a, b) = (outline::bounds(a).unwrap(), outline::bounds(b).unwrap()); assert!((a.width() - b.width()).abs() < 1.0 && (a.y1 - b.y1).abs() < 1.0); }
+    // The second a is in ã too, and it all still is there after saving.
+    assert!(g.glyphs[&another('ã', 1).unwrap()].built);
+    assert_eq!(Project::open(&p.save()).unwrap(), p);
+    // It is kerned as its letters are at that side.
+    assert_eq!([g.kern(fi, 'V', 400.0), g.kern('V', ffi, 400.0), g.kern(another('o', 1).unwrap(), 'V', 400.0)], [-30.0, -20.0, -40.0]);
+    // In words: the longest first, and other forms only when asked.
+    let say = |s: &str, n: &[u8]| g.write(s, &n.iter().copied().collect()).into_iter().map(label).collect::<Vec<_>>();
+    assert_eq!(say("office", &[]), ["o", "ffi", "c", "e"]);
+    assert_eq!(say("fia ãQ", &[1, SWASH]), ["fi", "a form 2", " ", "ã form 2", "Q swash"]);
+    assert_eq!(g.forms().into_iter().collect::<Vec<_>>(), [1, SWASH]);
+
+    // In the file: rules, and none of the characters that are only ours.
+    use write_fonts::read::{FontRef, TableProvider};
+    let info = font::Info { name: "Forms", designer: "" };
+    for b in [font::fixed(&g, &info, 400).unwrap(), font::variable(&g, &info).unwrap()] {
+        let r = FontRef::new(&b).unwrap();
+        let gsub = r.gsub().unwrap();
+        let tags: Vec<String> = gsub.feature_list().unwrap().feature_records().iter().map(|r| r.feature_tag().to_string()).collect();
+        assert_eq!(tags, ["liga", "salt", "ss01", "swsh"]);
+        let map = r.cmap().unwrap();
+        assert!(map.map_codepoint(0xFB01u32).is_some() && map.map_codepoint(0xFB03u32).is_some() && map.map_codepoint(0xFB02u32).is_none());
+        assert!(map.map_codepoint(fi as u32).is_none() && map.map_codepoint(a2 as u32).is_none());
+        assert_eq!(r.os2().unwrap().us_max_context(), Some(3));
+    }
+    assert!(FontRef::new(&font::fixed(&f, &info, 400).unwrap()).unwrap().gsub().is_err());
+
+    // A letter that a joined one is made of changes its room, and the joined one follows.
+    let mut q = p.clone();
+    q.width = 1.1;
+    assert_eq!(Family::rebuild(&q, Some((&p, &g))).unwrap().glyphs[&fi].masters, Family::build(&q).unwrap().glyphs[&fi].masters);
+    p.kerning.set(&[a2, 'V'].iter().collect::<String>(), 2, -9.0);
+    for c in [fi, ffi, a2, qs, another('o', 1).unwrap()] { p.forget_form(c); }
+    let h = Family::build(&p).unwrap();
+    assert!(h.glyphs.keys().all(|c| !names::is_form(*c)) && h.kerning.pairs().iter().all(|k| k.chars().all(|c| !names::is_form(c))));
 }

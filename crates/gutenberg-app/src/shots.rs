@@ -1,6 +1,7 @@
 //! The window without a window: goes through the app as a person would, and can take pictures of it.
 //! GUTENBERG_SHOTS=folder cargo test -p gutenberg-app pictures -- --ignored
 
+use crate::app::What;
 use crate::app::{App, Tab};
 use crate::settings::{Over, Pane, Settings};
 use crate::start::Begin;
@@ -755,6 +756,38 @@ fn pictures() {
         app(&mut h).space.go_to('T', 'e');
         shot(&mut h, "kern-suggested");
     };
+    let joined = || {
+        use gutenberg_core::names;
+        let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+        app(&mut h).letter = 'a';
+        app(&mut h).go(Tab::Letters);
+        shot(&mut h, "forms-letters");
+        let f = app(&mut h).family.clone().unwrap();
+        for s in ["fi", "ffi", "Th"] { app(&mut h).project.begin_form(&f, names::joined(s).unwrap()).unwrap(); }
+        for (c, n) in [('a', 1), ('Q', names::SWASH)] { app(&mut h).project.begin_form(&f, names::another(c, n).unwrap()).unwrap(); }
+        // A second a that can be told apart: the o with the stem of the n.
+        let bar = |x: f64, y0: f64, y1: f64| gutenberg_core::outline::from_path(&gutenberg_core::kurbo::Rect::new(x, y0, x + 84.0, y1).to_path(0.1));
+        use gutenberg_core::kurbo::Shape as _;
+        let (o, high) = (f.glyphs[&'o'].plain[1].clone(), f.metrics.x_height);
+        let wide = gutenberg_core::outline::bounds(&o).unwrap();
+        let a2 = names::another('a', 1).unwrap();
+        app(&mut h).project.layers.insert(a2, vec![gutenberg_core::Layer::new("Bowl", &o, gutenberg_core::Mode::Add), gutenberg_core::Layer::new("Stem", &bar(wide.x1 - 78.0, 0.0, high), gutenberg_core::Mode::Add)]);
+        h.run_steps(3);
+        app(&mut h).turn_to(names::joined("fi").unwrap());
+        app(&mut h).go(Tab::Draw);
+        shot(&mut h, "forms-draw");
+        app(&mut h).go(Tab::Letters);
+        app(&mut h).show = crate::app::Show::Group(6);
+        shot(&mut h, "forms-alternates");
+        app(&mut h).test.words = crate::paper::Words::Own;
+        app(&mut h).test.own = "The office first, ação e não. Quite a fine finish.".into();
+        app(&mut h).test.forms = [1].into();
+        app(&mut h).go(Tab::Test);
+        shot(&mut h, "forms-test");
+        for (name, bytes) in app(&mut h).files_out().unwrap() { std::fs::write(format!("{folder}/{name}"), bytes).unwrap(); }
+        app(&mut h).what = What::All;
+        for (name, bytes) in app(&mut h).files_out().unwrap() { if name.contains("Regular") { std::fs::write(format!("{folder}/{name}"), bytes).unwrap(); } }
+    };
     let italics = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         app(&mut h).project.italic.on = true;
@@ -893,6 +926,7 @@ fn pictures() {
         s.spawn(versions);
         s.spawn(shared);
         s.spawn(italics);
+        s.spawn(joined);
         s.spawn(suggested);
         s.spawn(photo);
         s.spawn(checks);
@@ -1034,4 +1068,36 @@ fn italics_come_beside_the_upright_letters() {
     app(&mut h).what = crate::app::What::One;
     assert_eq!(names(&mut h), ["SampleSans-Variable.ttf", "SampleSans-VariableItalic.ttf"]);
     for t in Tab::ALL { app(&mut h).go(t); h.run_steps(2); }
+}
+
+#[test]
+fn letters_are_joined_and_given_other_forms_with_a_click() {
+    use gutenberg_core::names;
+    let mut h = open(quiet(), [1280.0, 1400.0], egui::Theme::Light, true);
+    app(&mut h).letter = 'a';
+    app(&mut h).go(Tab::Letters);
+    h.run_steps(3);
+    let (fi, a2) = (names::joined("fi").unwrap(), names::another('a', 1).unwrap());
+    h.get_by_label("fi").click();
+    h.run_steps(4);
+    assert_eq!((app(&mut h).letter, app(&mut h).tab == Tab::Draw), (fi, true));
+    assert!(app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&fi));
+    // Its letters are layers of it, by name.
+    assert_eq!(app(&mut h).project.layers[&fi].iter().map(|l| l.name.clone()).collect::<Vec<_>>(), ["f", "i"]);
+    app(&mut h).letter = 'a';
+    app(&mut h).go(Tab::Letters);
+    h.run_steps(3);
+    h.get_by_label("Another a").click();
+    h.run_steps(4);
+    assert_eq!(app(&mut h).letter, a2);
+    for t in Tab::ALL { app(&mut h).go(t); h.run_steps(2); }
+    app(&mut h).go(Tab::Draw);
+    h.run_steps(3);
+    // Writing on the Kerning page moves to the letter that is written.
+    app(&mut h).turn_to(a2);
+    h.run_steps(3);
+    h.get_by_label("Remove it").click();
+    h.run_steps(4);
+    assert_eq!(app(&mut h).letter, 'a');
+    assert!(!app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&a2) && app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&fi));
 }

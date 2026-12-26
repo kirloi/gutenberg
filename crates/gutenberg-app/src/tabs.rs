@@ -38,7 +38,7 @@ impl App {
                 let across = ((ui.available_width() + 8.0) / if phone { 62.0 } else { 96.0 }).floor().max(4.0) as usize;
                 let find = self.find.trim();
                 let shown = |c: char| if find.is_empty() { match self.show { Show::All => true, Show::Group(i) => group(c) == i, Show::ToDraw => to_draw.contains(&c) } }
-                    else { find.chars().any(|k| k == c || k == names::base(c)) || names::of(c).eq_ignore_ascii_case(find) || (find.chars().count() > 2 && names::of(c).to_lowercase().starts_with(&find.to_lowercase())) };
+                    else { find.chars().any(|k| k == c || k == names::base(c)) || names::label(c) == find || names::of(c).eq_ignore_ascii_case(find) || (find.chars().count() > 2 && names::of(c).to_lowercase().starts_with(&find.to_lowercase())) };
                 let mut any = false;
                 for (i, name) in GROUPS.iter().enumerate() {
                     let mut all: Vec<(char, Option<&Glyph>)> = self.family.iter().flat_map(|f| f.glyphs.values()).filter(|g| !g.masters[1].outline.is_empty()).map(|g| (g.ch, Some(g))).chain(to_draw.iter().map(|c| (*c, None))).filter(|(c, _)| group(*c) == i && shown(*c)).collect();
@@ -87,12 +87,13 @@ impl App {
         let track = Rect::from_min_max(pos2(line.left(), line.bottom() - 13.0), pos2(line.right(), line.bottom() - 7.0));
         ui.painter().rect_filled(track, 3.0, b.tile_hover);
         if have > 0 { ui.painter().rect_filled(Rect::from_min_size(track.min, vec2((track.width() * have as f32 / want.len() as f32).max(6.0), 6.0)), 3.0, b.red); }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if primary(ui, "Open a drawing or photo…", true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
             if button(ui, "Family…", true).clicked() { self.over = Some(crate::settings::Over::Family); }
         });
         self.first_steps(ui);
+        self.more_forms(ui);
         let notes: Vec<String> = self.notes.iter().chain(self.family.iter().flat_map(|f| &f.notes)).cloned().collect();
         if !notes.is_empty() {
             section(ui, "To look at", None);
@@ -209,7 +210,7 @@ impl App {
             choice(ui, &mut self.sides, &[(false, "Pairs"), (true, "Spacing")]);
             if self.sides { return; }
             scroll(ui, "pairs", |ui| {
-            let word = |c: char| if c == ' ' { "space".to_string() } else { c.to_string() };
+            let word = |c: char| if c == ' ' { "space".to_string() } else { names::label(c) };
             match now {
                 Some((l, r)) => {
                     let mut v = f.kern(l, r, here);
@@ -309,7 +310,7 @@ impl App {
         fader(ui, "All letters", &percent(self.project.spacing), &mut self.project.spacing, 0.4..=1.8, 1.0, 48.0);
         note(ui, "Gutenberg spaces each letter by the white at its sides. Change it only where your eye disagrees.");
         let c = self.letter;
-        heading(ui, &format!("Only {c}, after the line"));
+        heading(ui, &format!("Only {}, after the line", names::label(c)));
         if self.family.as_ref().and_then(|f| f.glyphs.get(&c)).is_none_or(|g| g.built) { return note(ui, "It takes its space from the letter it’s made from."); }
         self.room(ui, c);
         note(ui, "In thousandths of the type size, in every weight.");

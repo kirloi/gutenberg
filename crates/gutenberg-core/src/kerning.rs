@@ -49,7 +49,7 @@ impl Kerning {
     /// The entry that decides for two letters: their own, or the one of the plain letters.
     pub fn find(&self, l: char, r: char) -> Option<String> {
         if self.is_empty() { return None; }
-        let (bl, br) = (names::base(l), names::base(r));
+        let (bl, br) = (names::last(l), names::first(r));
         [(l, r), (l, br), (bl, r), (bl, br)].into_iter().map(|(a, b)| pair(a, b)).find(|k| self.regular.contains_key(k) || self.by_hand.contains_key(k))
     }
 
@@ -81,7 +81,7 @@ impl Kerning {
     /// Which entry a change to these letters belongs to: the plain letters', unless only this pair is meant or it already has its own.
     pub fn target(&self, l: char, r: char, only: bool) -> String {
         if only { return pair(l, r); }
-        self.find(l, r).unwrap_or_else(|| pair(names::base(l), names::base(r)))
+        self.find(l, r).unwrap_or_else(|| pair(names::last(l), names::first(r)))
     }
 
     pub fn set(&mut self, key: &str, stop: usize, v: f64) {

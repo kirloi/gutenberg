@@ -105,6 +105,7 @@ pub fn median(v: &mut [f64]) -> Option<f64> {
 }
 
 pub fn weigh(ch: char, glyph: &[Contour], m: &Metrics, r: &Recipe, trim: Trim) -> Outline {
+    let ch = crate::names::plain(ch);
     let Some(b) = outline::bounds(glyph) else { return vec![] };
     let ink = Ink::new(glyph);
 

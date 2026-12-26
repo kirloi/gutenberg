@@ -8,7 +8,8 @@ use write_fonts::tables::{
     avar::{Avar, AxisValueMap, SegmentMaps}, cmap::Cmap, fvar::{AxisInstanceArrays, Fvar, InstanceRecord, VariationAxisRecord},
     glyf::{GlyfLocaBuilder, Glyph as Glyf, SimpleGlyph}, gvar::{GlyphDelta, GlyphDeltas, GlyphVariations, Gvar, Tent}, gpos::{builders::{PairPosBuilder, ValueRecordBuilder}, Gpos, PositionLookup}, head::Head, hhea::Hhea, hmtx::{Hmtx, LongMetric},
     gdef::Gdef,
-    layout::{builders::{Builder, DeviceOrDeltas, LookupBuilder}, Feature, FeatureList, FeatureRecord, LangSys, LookupFlag, LookupList, Script, ScriptList, ScriptRecord},
+    gsub::{builders::{AlternateSubBuilder, LigatureSubBuilder, SingleSubBuilder}, Gsub, SubstitutionLookup},
+    layout::{builders::{Builder, DeviceOrDeltas, LookupBuilder}, Feature, FeatureList, FeatureRecord, LangSys, Lookup, LookupFlag, LookupList, Script, ScriptList, ScriptRecord},
     maxp::Maxp, name::{Name, NameRecord}, os2::Os2, post::Post,
     variations::{common_builder::RemapVarStore, ivs_builder::VariationStoreBuilder, RegionAxisCoordinates, VariationRegion},
     stat::{AxisRecord, AxisValue, AxisValueTableFlags, Stat},
@@ -173,12 +174,17 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
         max_zones: Some(2), max_twilight_points: Some(0), max_storage: Some(0), max_function_defs: Some(0), max_instruction_defs: Some(0), max_stack_elements: Some(0),
         max_size_of_instructions: Some(0), max_component_elements: Some(0), max_component_depth: Some(0),
     };
-    let cmap = Cmap::from_mappings(glyphs.iter().enumerate().flat_map(|(i, (c, _))| {
+    let cmap = Cmap::from_mappings(glyphs.iter().enumerate().filter_map(|(i, (c, _))| {
+        // Joined letters and other forms are reached by rules. Five of them have a character from older days as well.
         let c = c.unwrap();
+        if !names::is_form(c) { return Some((i, c)); }
+        let old = ["ff", "fi", "fl", "ffi", "ffl"].iter().position(|s| names::joined(s) == Some(c))?;
+        char::from_u32(0xFB00 + old as u32).filter(|c| !f.glyphs.contains_key(c)).map(|c| (i, c))
+    }).flat_map(|(i, c)| {
         let also = match c { ' ' => Some('\u{a0}'), '-' => Some('\u{ad}'), _ => None };
         std::iter::once(c).chain(also.filter(|a| !f.glyphs.contains_key(a))).map(move |c| (c, GlyphId::new(i as u32 + 1)))
     })).map_err(bad)?;
-    let codes = || f.glyphs.keys().map(|c| *c as u32);
+    let codes = || f.glyphs.keys().filter(|c| !names::is_form(**c)).map(|c| *c as u32);
     let average = metrics.iter().map(|m| m.advance as u32).sum::<u32>() / count as u32;
     let selection = match weight { Some(700) => 0b10_0000, _ if number == 400 && !italic => 0b100_0000, _ => 0 } | 0b1000_0000 | italic as u16;
     let r = |v: f64| v.round() as i16;
@@ -191,7 +197,7 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
         fs_selection: write_fonts::tables::os2::SelectionFlags::from_bits_truncate(selection),
         us_first_char_index: codes().min().unwrap_or(32).min(0xffff) as u16, us_last_char_index: codes().max().unwrap_or(32).max(0xa0).min(0xffff) as u16,
         s_typo_ascender: up, s_typo_descender: down, s_typo_line_gap: 0, us_win_ascent: up as u16, us_win_descent: (-down) as u16,
-        sx_height: Some(r(m.x_height)), s_cap_height: Some(r(m.cap)), us_default_char: Some(0), us_break_char: Some(32), us_max_context: Some(2),
+        sx_height: Some(r(m.x_height)), s_cap_height: Some(r(m.cap)), us_default_char: Some(0), us_break_char: Some(32), us_max_context: Some(f.glyphs.keys().filter_map(|c| names::parts(*c)).map(|p| p.len() as u16).fold(2, u16::max)),
         ..Default::default()
     };
     let order: Vec<String> = std::iter::once(".notdef".to_string()).chain(f.glyphs.keys().map(|c| names::of(*c))).collect();
@@ -256,6 +262,7 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
         }).collect();
         font.add_table(&Gvar::new(variations, 1).map_err(|e| bad(format!("{e:?}")))?).map_err(bad)?;
     }
+    if let Some(gsub) = forms(f) { font.add_table(&gsub).map_err(bad)?; }
     if let Some((gpos, gdef)) = kerning(f, weight) {
         font.add_table(&gpos).map_err(bad)?;
         if let Some(gdef) = gdef { font.add_table(&gdef).map_err(bad)?; }
@@ -266,6 +273,36 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
         .add_table(&cmap).map_err(bad)?.add_table(&os2).map_err(bad)?.add_table(&post).map_err(bad)?.add_table(&Name::new(records)).map_err(bad)?
         .add_table(&glyf).map_err(bad)?.add_table(&loca).map_err(bad)?;
     Ok(font.build())
+}
+
+/// The rules that put a joined letter in the place of its letters, and another form in the place of the usual one.
+/// Joining needs no asking. A form is a style set in the app's menu, and all of them are in the list for one letter.
+fn forms(f: &Family) -> Option<Gsub> {
+    let there: std::collections::BTreeMap<char, GlyphId16> = f.glyphs.iter().enumerate().filter(|(_, (_, g))| !g.masters[1].outline.is_empty()).map(|(i, (c, _))| (*c, GlyphId16::new(i as u16 + 1))).collect();
+    let mut store = VariationStoreBuilder::new(1);
+    let mut rules: Vec<(Tag, SubstitutionLookup)> = vec![];
+    let mut join = LigatureSubBuilder::default();
+    let mut choose: std::collections::BTreeMap<GlyphId16, Vec<GlyphId16>> = Default::default();
+    let mut sets: std::collections::BTreeMap<u8, SingleSubBuilder> = Default::default();
+    for (c, id) in &there {
+        if let Some(from) = names::parts(*c).and_then(|p| p.iter().map(|k| there.get(k).copied()).collect::<Option<Vec<_>>>()) { join.insert(from, *id); }
+        if let Some((from, n)) = names::other(*c).and_then(|(k, n)| Some((*there.get(&k)?, n))) { sets.entry(n).or_default().insert(from, *id); choose.entry(from).or_default().push(*id); }
+    }
+    if !join.is_empty() { rules.push((Tag::new(b"liga"), SubstitutionLookup::Ligature(Lookup::new(LookupFlag::empty(), join.build(&mut store).into_iter().map(Into::into).collect())))); }
+    if !choose.is_empty() {
+        let mut all = AlternateSubBuilder::default();
+        for (from, to) in choose { all.insert(from, to); }
+        rules.push((Tag::new(b"salt"), SubstitutionLookup::Alternate(Lookup::new(LookupFlag::empty(), all.build(&mut store).into_iter().map(Into::into).collect()))));
+    }
+    for (n, set) in sets {
+        let tag = if n == names::SWASH { Tag::new(b"swsh") } else { Tag::new(&[b's', b's', b'0' + n / 10, b'0' + n % 10]) };
+        rules.push((tag, SubstitutionLookup::Single(Lookup::new(LookupFlag::empty(), set.build(&mut store)))));
+    }
+    if rules.is_empty() { return None; }
+    let script = |tag: &[u8; 4]| ScriptRecord::new(Tag::new(tag), Script::new(Some(LangSys::new((0..rules.len() as u16).collect())), vec![]));
+    let scripts = ScriptList::new(vec![script(b"DFLT"), script(b"latn")]);
+    let features = rules.iter().enumerate().map(|(i, (tag, _))| FeatureRecord::new(*tag, Feature::new(None, vec![i as u16]))).collect();
+    Some(Gsub::new(scripts, FeatureList::new(features), LookupList::new(rules.into_iter().map(|r| r.1).collect())))
 }
 
 /// Every pair written out, accents included. The variable font has the values of every weight it passes through.
@@ -282,9 +319,9 @@ fn kerning(f: &Family, weight: Option<u16>) -> Option<(Gpos, Option<Gdef>)> {
     let mut pairs = PairPosBuilder::default();
     for key in f.kerning.pairs() {
         let Some((a, b)) = letters(key) else { continue };
-        let like = |k: char| ids.iter().enumerate().filter(move |(_, &c)| c == k || names::base(c) == k).map(|(i, &c)| (i, c)).collect::<Vec<_>>();
-        for &(i, l) in &like(a) {
-            for &(j, r) in &like(b) {
+        let like = |k: char, side: fn(char) -> char| ids.iter().enumerate().filter(move |(_, &c)| c == k || side(c) == k).map(|(i, &c)| (i, c)).collect::<Vec<_>>();
+        for &(i, l) in &like(a, names::last) {
+            for &(j, r) in &like(b, names::first) {
                 let at = |w: u16| f.kern(l, r, w as f64).round() as i16;
                 let base = at(weight.unwrap_or(range.home));
                 let deltas: Vec<_> = if weight.is_some() { vec![] } else { (0..stops.len()).filter(|&i| stops[i] != range.home).map(|i| (regions[i].clone(), at(stops[i]) - base)).collect() };

@@ -72,7 +72,7 @@ impl App {
             });
             ui.add_space(4.0);
             let c = self.letter;
-            one = button(ui, &format!("Put it all in {c}"), n > 0).on_hover_text("As a layer of the letter that is open.").clicked();
+            one = button(ui, &format!("Put it all in {}", gutenberg_core::names::label(c)), n > 0).on_hover_text("As a layer of the letter that is open.").clicked();
         }));
         if go {
             let t = self.photo.take().unwrap();

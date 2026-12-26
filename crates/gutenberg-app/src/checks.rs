@@ -6,7 +6,7 @@ use crate::parts::*;
 use crate::theme::{brand, medium, semi, text, ROUND};
 use egui::{pos2, vec2, Align2, Color32, Rect, Sense, Ui};
 use gutenberg_core::check::{self, Find, KINDS};
-use gutenberg_core::outline;
+use gutenberg_core::{names, outline};
 
 /// What is to be done with what was found, once the letters aren't in use.
 pub enum Mend { One(Find), Kind(check::Kind), All, Letter(char) }
@@ -75,7 +75,7 @@ impl App {
         let end = 84.0;
         let g = ui.painter().layout(k.says.clone(), text(12.5), b.ink, ui.available_width() - from - end);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (g.size().y + 14.0).max(if picture { 44.0 } else { 36.0 })), Sense::click());
-        let (of, says) = (k.letter.to_string() + &k.with.map_or(String::new(), |c| c.to_string()), k.says.clone());
+        let (of, says) = (names::label(k.letter) + &k.with.map_or(String::new(), names::label), k.says.clone());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{of}: {says}")));
         let on = self.checks.looked == k.key();
         ui.painter().rect_filled(r, ROUND, if on || resp.hovered() { b.tile_hover } else { b.tile });

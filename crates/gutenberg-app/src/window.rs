@@ -29,8 +29,8 @@ fn row<R>(ui: &mut Ui, id: &str, r: Rect, right: bool, add: impl FnOnce(&mut Ui)
 }
 
 /// Letters in the order of a case: capitals, small letters, figures, accents, signs.
-pub fn group(c: char) -> usize { match c { 'A'..='Z' => 0, 'a'..='z' => 1, '0'..='9' => 2, '´' | '`' | 'ˆ' | '˜' | '¨' | '¸' | '^' | '~' => 3, c if c.is_alphabetic() => 3, _ => 4 } }
-pub const GROUPS: [&str; 5] = ["Capitals", "Small letters", "Figures", "Accents", "Signs"];
+pub fn group(c: char) -> usize { match c { c if names::parts(c).is_some() => 5, c if names::is_form(c) => 6, 'A'..='Z' => 0, 'a'..='z' => 1, '0'..='9' => 2, '´' | '`' | 'ˆ' | '˜' | '¨' | '¸' | '^' | '~' => 3, c if c.is_alphabetic() => 3, _ => 4 } }
+pub const GROUPS: [&str; 7] = ["Capitals", "Small letters", "Figures", "Accents", "Signs", "Ligatures", "Alternates"];
 
 impl App {
     pub fn window(&mut self, ui: &mut Ui) {
@@ -185,7 +185,7 @@ impl App {
             }),
             Tab::Draw | Tab::Kern => {
                 if self.tab == Tab::Draw {
-                    if fold(ui, "Layers", &format!("Layers of {}", self.letter), None) {
+                    if fold(ui, "Layers", &format!("Layers of {}", names::label(self.letter)), None) {
                         self.layer_actions(ui);
                         ui.add_space(4.0);
                         // Many layers scroll, and leave the letters their room.
@@ -286,7 +286,7 @@ impl App {
         // One size for all, by the widest of them.
         let wide = |v: f64| shown.iter().filter_map(|c| f.glyphs.get(c)).map(|g| f.advance(g, v)).sum::<f64>();
         let hang = f.metrics.descender.min(0.0) * -0.9;
-        let size = ((w as f64 - 10.0) / stops.iter().map(|s| wide(*s)).fold(1.0, f64::max)).min((track - r.top() - 6.0) as f64 / (f.metrics.cap.max(f.metrics.ascender) + hang)) * 1000.0;
+        let size = ((w as f64 - 10.0) / stops.iter().map(|s| wide(*s)).fold(1.0, f64::max)).min((track - r.top() - 6.0) as f64 / (f.metrics.cap.max(f.metrics.ascender) * 1.06 + hang)) * 1000.0;
         let hover = resp.hover_pos().map(|q| ((q.x - r.left()) / w) as usize);
         for (i, &v) in stops.iter().enumerate() {
             let number = format!("{v:.0}");
@@ -354,7 +354,7 @@ impl App {
                 let (r, resp) = ui.allocate_exact_size(vec2(w, tall), Sense::click());
                 if !ui.is_rect_visible(r) { continue; }
                 let on = c == self.letter;
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, c.to_string()));
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, names::label(c)));
                 let hot = resp.hovered() || resp.has_focus();
                 // On the page a letter is a white board, framed when it is chosen; in a list, a tile.
                 if on_stage {
@@ -369,7 +369,7 @@ impl App {
                     }
                     None => { ui.painter().text(r.center(), Align2::CENTER_CENTER, c, text(16.0), b.quiet); }
                 }
-                if on_stage && tall > 80.0 { ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, if g.is_none() { "To draw".to_string() } else if c.is_ascii_alphanumeric() { c.to_string() } else { format!("{:04X}", c as u32) }, text(10.5), b.quiet); }
+                if on_stage && tall > 80.0 { ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, if g.is_none() { "To draw".to_string() } else if c.is_ascii_alphanumeric() || names::is_form(c) { names::label(c) } else { format!("{:04X}", c as u32) }, text(10.5), b.quiet); }
                 if (0..8).any(|i| self.is_changed(c, i)) { ui.painter().circle_filled(r.right_top() + vec2(-7.0, 7.0), 2.5, b.red); }
                 if resp.clicked() { picked = Some((c, resp.double_clicked())); }
             });

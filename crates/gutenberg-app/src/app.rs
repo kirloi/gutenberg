@@ -50,6 +50,8 @@ pub struct App {
     /// The italics are looked at, and what they came to with the family of this round.
     pub leaning: bool,
     leant: Option<(u64, Family)>,
+    /// Letters to join, as they are written in their field.
+    pub join: String,
     /// The photo that is being traced.
     pub photo: Option<crate::tracing::Tracing>,
     pub styling: bool,
@@ -130,7 +132,7 @@ impl App {
         sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
         let guide = Family::build(&sample).expect("the sample has letters");
         let mut app = App {
-            start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
+            start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, join: String::new(), photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
@@ -411,7 +413,7 @@ pub fn scroll(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 pub fn line(ui: &mut Ui, f: &Family, words: &str, weight: f64, align: f64, ink: Color32) {
     let r = ui.max_rect();
     // As wide at every weight as the widest of them, so that the size holds still while the weight changes.
-    let letters: Vec<(char, &gutenberg_core::Glyph)> = words.chars().filter_map(|c| Some((c, f.glyphs.get(&c)?))).collect();
+    let letters: Vec<(char, &gutenberg_core::Glyph)> = f.write(words, &Default::default()).into_iter().filter_map(|c| Some((c, f.glyphs.get(&c)?))).collect();
     let after = |i: usize| letters.get(i + 1).map_or(0.0, |n| f.kern(letters[i].0, n.0, weight));
     let width = |w: f64| (0..letters.len()).map(|i| f.advance(letters[i].1, w) + after(i)).sum::<f64>();
     let mut path = BezPath::new();

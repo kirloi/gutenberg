@@ -33,6 +33,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **From paper.** Photograph letters drawn on paper, or open a scan, as a JPG or PNG. The light is evened out, the page turned level, and every letter becomes a shape with points in its corners and where its curves turn, to name and to edit.
 - **Checks.** Finds a stem of 82 where the others have 80, feet just off the line, kinks in curves, uneven room and letters that touch. Each is shown where it is, and put right with a click, or left as you meant it.
 - **Italics.** Slanted as far as you like, with every curve corrected so that round letters don’t look pushed over, in every weight. Exported beside the upright fonts, and named so that apps find them.
+- **Ligatures and alternates.** Join fi, ffi, Th or any two letters, give a letter up to twenty other forms and a swash, and draw them like any other letter. Other apps put them in by themselves, or offer them as stylistic sets. Accented letters follow the forms of their letter.
 - **On paper.** The Test page sets your font as real text, in many sizes, in every weight, or letter by letter between n and o, in English, Portuguese or your own words. Save it as a PDF to print, or as pictures.
 - **Accents built.** Draw ´ \` ^ ~ ¨ ¸ once and get á, ã, ç and the others.
 - **Export** one variable font or one font per weight, in one width or three, as TTF or WOFF2.

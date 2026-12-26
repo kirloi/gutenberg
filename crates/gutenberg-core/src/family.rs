@@ -241,6 +241,43 @@ impl Project {
         if self.blocks.is_some() { self.bare.insert(c); } else { self.bare.remove(&c); }
     }
 
+    /// Begins several letters joined into one, or another form of one, from the letters there are.
+    pub fn begin_form(&mut self, f: &Family, c: char) -> Result<(), String> {
+        let from = names::parts(c).unwrap_or_else(|| vec![names::plain(c)]);
+        if let Some(k) = from.iter().find(|k| f.glyphs.get(k).is_none_or(|g| g.masters[1].outline.is_empty())) { return Err(format!("Draw {k} first.")); }
+        self.forget_form(c);
+        let mut x = 0.0;
+        let mut layers = vec![];
+        for (i, k) in from.iter().enumerate() {
+            let g = &f.glyphs[k];
+            // A built one has no drawing of its own.
+            let o = if g.built { &g.masters[1].outline } else { &g.plain[1] };
+            layers.push(Layer::new(names::label(*k), &outline::map(o, |p| p + Vec2::new(x + g.shift[1], 0.0)), Mode::Add));
+            x += g.masters[1].advance + from.get(i + 1).map_or(0.0, |n| f.kern(*k, *n, 400.0));
+        }
+        let start = outline::bounds(&layers[0].outline()).map_or(0.0, |b| b.x0);
+        for l in &mut layers { let o = outline::map(&l.outline(), |p| p - Vec2::new(start, 0.0)); l.set(&o); }
+        self.layers.insert(c, layers);
+        let (a, b) = (from[0], from[from.len() - 1]);
+        let (l, r) = (self.sides.get(&a).map_or(0.0, |s| s.left), self.sides.get(&b).map_or(0.0, |s| s.right));
+        if l != 0.0 || r != 0.0 { self.sides.insert(c, Side { left: l, right: r }); }
+        if from.len() == 1 {
+            if let Some(t) = self.thin_trims.get(&a).copied() { self.thin_trims.insert(c, t); }
+            if let Some(t) = self.heavy_trims.get(&a).copied() { self.heavy_trims.insert(c, t); }
+            if let Some(o) = self.own.get(&a).cloned() { self.own.insert(c, o); }
+            if let Some(w) = self.without.get(&a).cloned() { self.without.insert(c, w); }
+        }
+        Ok(())
+    }
+
+    /// Takes a joined letter or another form away, with all that was decided about it.
+    pub fn forget_form(&mut self, c: char) {
+        self.letters.remove(&c); self.layers.remove(&c); self.bare.remove(&c); self.forget_points(c);
+        self.thin_trims.remove(&c); self.heavy_trims.remove(&c); self.sides.remove(&c); self.own.remove(&c); self.without.remove(&c);
+        let gone: Vec<String> = self.kerning.pairs().into_iter().filter(|k| k.contains(c)).cloned().collect();
+        for k in gone { self.kerning.remove(&k); }
+    }
+
     /// Takes the drawing apart: each outside a layer, and each hole one that cuts, under the layers there were.
     pub fn split(&mut self, c: char, drawing: &[Contour]) {
         let mut all: Vec<&Contour> = drawing.iter().collect();
@@ -396,7 +433,8 @@ impl Family {
                     && p.thin_fixes.get(&ch) == q.thin_fixes.get(&ch) && p.heavy_fixes.get(&ch) == q.heavy_fixes.get(&ch);
                 // Letters with a note are built again, so that the note is too.
                 let quiet = !q.thin_fixes.contains_key(&ch) && !q.heavy_fixes.contains_key(&ch);
-                f.glyphs.get(&ch).filter(|g| same && quiet && !g.built)
+                // What is joined takes its room from its letters, which may have changed.
+                f.glyphs.get(&ch).filter(|g| same && quiet && !g.built && names::parts(ch).is_none())
             });
             if let (Some(g), Some((p, f))) = (kept, before) {
                 // Not even its details or its room changed.
@@ -409,21 +447,33 @@ impl Family {
                     let trim = |t: &BTreeMap<char, Trim>| t.get(&ch).copied().unwrap_or_default();
                     for (end, fix) in [("Extra Light", project.thin_fixes.get(&ch)), ("Black", project.heavy_fixes.get(&ch))] {
                         if fix.is_some_and(|f| f.len() != o.len() || f.iter().zip(o).any(|(f, c)| f.len() != c.len())) {
-                            notes.push(format!("{ch}: its Regular has other points now, so the ones you moved in {end} no longer count."));
+                            notes.push(format!("{}: its Regular has other points now, so the ones you moved in {end} no longer count.", names::label(ch)));
                         }
                     }
-                    let end = |recipe: &Recipe, t: Trim| {
-                        let r = weigh(ch, o, &metrics, recipe, t);
+                    // Joined letters widen with weight as much as their letters do side by side, or they'd stand closer.
+                    let beside = |k: usize| {
+                        let g: Vec<&Glyph> = names::parts(ch)?.iter().map(|c| glyphs.get(c)).collect::<Option<_>>()?;
+                        let wide = |k: usize| Some(g.iter().map(|g| g.masters[k].advance).sum::<f64>() - outline::bounds(&g[0].masters[k].outline)?.x0 - g[g.len() - 1].masters[k].advance + outline::bounds(&g[g.len() - 1].masters[k].outline)?.x1);
+                        Some(wide(k)? - wide(1)?)
+                    };
+                    let end = |recipe: &Recipe, t: Trim, k: usize| {
+                        let mut t = t;
+                        let mut r = weigh(ch, o, &metrics, recipe, t);
+                        if let (Some(d), Some(a), Some(b)) = (beside(k), outline::bounds(&r), outline::bounds(o)) { t.width += (b.width() + d - a.width()) / b.width(); r = weigh(ch, o, &metrics, recipe, t); }
                         let (Some(m), Some(a), Some(b)) = (most, outline::bounds(&r), outline::bounds(o)) else { return r };
                         if a.width() <= m + 1.0 { return r; }
                         weigh(ch, o, &metrics, recipe, Trim { width: t.width - (a.width() - m) / b.width(), ..t })
                     };
-                    [apply(end(&thin, trim(&project.thin_trims)), project.thin_fixes.get(&ch)), o.clone(), apply(end(&heavy, trim(&project.heavy_trims)), project.heavy_fixes.get(&ch))]
+                    [apply(end(&thin, trim(&project.thin_trims), 0), project.thin_fixes.get(&ch)), o.clone(), apply(end(&heavy, trim(&project.heavy_trims), 2), project.heavy_fixes.get(&ch))]
                 }
             };
             let raw = dress(ch, &plain, &metrics, bars, &project.serifs_of(ch), &project.traps_of(ch));
             let side = project.sides.get(&ch).copied().unwrap_or_default();
-            let (left, right) = spacer.sides(ch, o);
+            // Joined letters begin and end like the ones they are made of.
+            let (left, right) = match names::parts(ch).and_then(|p| Some((p[0], *p.last()?))).and_then(|(a, b)| Some((a, regular.get(&a)?, b, regular.get(&b)?))) {
+                Some((a, p, b, q)) => (spacer.sides(a, p).0, spacer.sides(b, q).1),
+                None => spacer.sides(ch, o),
+            };
             let own = |k: f64, i: usize| {
                 let f = project.spacing;
                 // Room narrows with weight, but letters that overlap their neighbours keep doing so.
@@ -498,6 +548,23 @@ impl Family {
 
     pub fn kern(&self, l: char, r: char, weight: f64) -> f64 { self.kerning.at(l, r, weight) }
 
+    /// The letters to set for these words: joined where they are drawn joined, and in the forms that are asked for.
+    pub fn write(&self, words: &str, forms: &BTreeSet<u8>) -> Vec<char> {
+        let c: Vec<char> = words.chars().collect();
+        let there = |c: &char| self.glyphs.get(c).is_some_and(|g| !g.masters[1].outline.is_empty());
+        let mut out = vec![];
+        let mut i = 0;
+        while i < c.len() {
+            // The longest first: ffi is not ff and an i.
+            let (k, n) = [3, 2].into_iter().filter(|n| i + n <= c.len()).find_map(|n| names::joined(&c[i..i + n].iter().collect::<String>()).filter(there).map(|k| (k, n))).unwrap_or((c[i], 1));
+            out.push(forms.iter().find_map(|f| names::another(k, *f).filter(there)).unwrap_or(k));
+            i += n;
+        }
+        out
+    }
+    /// The forms that some letter has.
+    pub fn forms(&self) -> BTreeSet<u8> { self.glyphs.values().filter(|g| !g.masters[1].outline.is_empty()).filter_map(|g| names::other(g.ch)).map(|o| o.1).collect() }
+
     /// What the family is to have and doesn't yet.
     pub fn missing(&self) -> Vec<char> { self.wanted.letters().into_iter().filter(|c| !self.glyphs.contains_key(c)).collect() }
 }
@@ -564,7 +631,7 @@ fn line_up(project: &Project, notes: &mut Vec<String>) -> Option<BTreeMap<char, 
         Some((c, o, l.board))
     }).collect();
     if raw.is_empty() { return None; }
-    let tall = |c: char, o: &Outline| (c.is_uppercase() || c.is_ascii_digit() || "bdfhklt".contains(c)).then(|| outline::bounds(o).unwrap().height());
+    let tall = |c: char, o: &Outline| Some(names::plain(c)).filter(|c| c.is_uppercase() || c.is_ascii_digit() || "bdfhklt".contains(*c)).map(|_| outline::bounds(o).unwrap().height());
     let size = median(&mut raw.iter().filter_map(|(c, o, _)| tall(*c, o)).collect::<Vec<_>>())
         .or_else(|| median(&mut raw.iter().map(|r| outline::bounds(&r.1).unwrap().height() * 1.35).collect::<Vec<_>>()))?;
 
@@ -581,7 +648,7 @@ fn line_up(project: &Project, notes: &mut Vec<String>) -> Option<BTreeMap<char, 
     let foot = |i: usize| feet[i];
     loose.sort_by(|&a, &b| foot(b).total_cmp(&foot(a)));
     // Sort by the feet of letters that stand on the line, then hand each of the others to the nearest line.
-    let stands = |c: char| !"gjpqyQ,;ç´`ˆ˜¨^~'\"-–—*ªº“”‘’+=<>_@()[]{}|/\\¸".contains(c);
+    let stands = |c: char| !"gjpqyQ,;ç´`ˆ˜¨^~'\"-–—*ªº“”‘’+=<>_@()[]{}|/\\¸".contains(names::plain(c));
     let mut lines: Vec<(f64, Vec<usize>)> = vec![];
     for &i in loose.iter().filter(|&&i| stands(raw[i].0)) {
         let y = foot(i);
@@ -607,7 +674,7 @@ fn line_up(project: &Project, notes: &mut Vec<String>) -> Option<BTreeMap<char, 
     for (c, o, _) in raw.iter_mut().filter(|r| !stands(r.0)) {
         let b = outline::bounds(o).unwrap();
         if b.center().y > -0.4 * size && b.center().y < 1.35 * size { continue; }
-        let up = match c {
+        let up = match names::plain(*c) {
             '¸' => -b.y1,
             ',' | ';' | '_' => 0.13 * size - b.y1,
             '\'' | '"' | '‘' | '’' | '“' | '”' | '*' | 'ª' | 'º' => size - b.y1,
@@ -663,6 +730,7 @@ impl Spacer {
     }
 
     fn sides(&self, c: char, o: &Outline) -> (f64, f64) {
+        let c = names::plain(c);
         let Some(b) = outline::bounds(o) else { return (0.0, 0.0) };
         if b.y1 < self.x * 0.5 || b.y0 > self.x * 0.5 || c == '-' { let s = (self.counter * 0.24).round(); return (s, s); }
         let big = c.is_uppercase() || c.is_ascii_digit() || "&?!/()€$%#@".contains(c);
@@ -684,22 +752,25 @@ impl Spacer {
     }
 }
 
-/// Builds ç, ã, é and the others from the letter and the accent, where they weren't drawn.
+/// Builds ç, ã, é and the others from the letter and the accent, where they weren't drawn. In its other forms too:
+/// who asks for a second a means the one in ã as well.
 fn accents(glyphs: &mut BTreeMap<char, Glyph>, m: &Metrics) {
-    for &(ch, base, mark) in names::BUILT {
+    let forms: Vec<u8> = (1..=names::SWASH).filter(|n| glyphs.keys().any(|c| names::other(*c).is_some_and(|o| o.1 == *n))).collect();
+    let all = names::BUILT.iter().copied().chain(forms.iter().flat_map(|n| names::BUILT.iter().filter_map(|&(ch, base, mark)| Some((names::another(ch, *n)?, names::another(base, *n)?, mark)))));
+    for (ch, base, mark) in all {
         if glyphs.contains_key(&ch) { continue; }
         let Some(mark) = names::accent(mark, |c| glyphs.contains_key(&c)) else { continue };
         let Some(base) = glyphs.get(&base) else { continue };
         let mark = &glyphs[&mark];
         // An i loses its dot: the contours above the x-height, decided once so that all weights agree.
-        let kept: Vec<usize> = (0..base.masters[1].outline.len()).filter(|&i| base.ch != 'i' || base.masters[1].outline[i].bounds().y0 < m.x_height * 0.9).collect();
+        let kept: Vec<usize> = (0..base.masters[1].outline.len()).filter(|&i| names::plain(base.ch) != 'i' || base.masters[1].outline[i].bounds().y0 < m.x_height * 0.9).collect();
         let masters = std::array::from_fn(|k| {
             let (b, a) = (&base.masters[k], &mark.masters[k]);
             let mut o: Outline = kept.iter().map(|&i| b.outline[i].clone()).collect();
             let (Some(bb), Some(ab)) = (outline::bounds(&o), outline::bounds(&a.outline)) else { return b.clone() };
             let x = bb.center().x - ab.center().x;
-            let y = if matches!(ch, 'ç' | 'Ç') { bb.y0 - ab.y1 + 2.0 } else {
-                let room = m.x_height * if base.ch.is_uppercase() { 0.10 } else { 0.16 } * [1.05, 1.0, 0.66][k];
+            let y = if matches!(names::plain(ch), 'ç' | 'Ç') { bb.y0 - ab.y1 + 2.0 } else {
+                let room = m.x_height * if names::plain(base.ch).is_uppercase() { 0.10 } else { 0.16 } * [1.05, 1.0, 0.66][k];
                 bb.y1 + room - ab.y0
             };
             o.extend(a.outline.iter().map(|c| c.map(|p| p + Vec2::new(x, y))));
