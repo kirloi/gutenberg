@@ -5,6 +5,7 @@ mod edit;
 mod inspect;
 mod kern;
 mod layers;
+mod paper;
 mod parts;
 mod platform;
 mod settings;

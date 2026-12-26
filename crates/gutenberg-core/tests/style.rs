@@ -1,7 +1,8 @@
 use gutenberg_core::blocks::Corner;
 use gutenberg_core::effect::KINDS;
 use gutenberg_core::details::{EDGES, SERIFS};
-use gutenberg_core::{font, Edges, outline, sketch, Blocks, Effects, Family, Kind, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
+use gutenberg_core::proof::{self, Look, PAGES, PAPER};
+use gutenberg_core::{font, sheet, Edges, outline, sketch, Blocks, Effects, Family, Kind, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
 
 fn sample() -> Project {
     let mut p = Project::default();
@@ -318,4 +319,31 @@ fn every_version_of_every_letter() {
             assert_eq!(font::variable(&f, &font::Info { name: "T", designer: "" }).is_ok(), kind == Kind::Plain);
         });
     } });
+}
+
+#[test]
+fn pages_to_test_a_font_by() {
+    let p = sample();
+    let f = Family::build(&p).unwrap();
+    let words = proof::spacing(&f);
+    assert!(words.starts_with("nnanoaoo nnbnoboo"), "{words}");
+    let mut pages = vec![];
+    for (page, name) in PAGES { for (words, size) in [(proof::ENGLISH, 11.0), (proof::PORTUGUESE, 24.0), (words.as_str(), 6.0), ("", 11.0), ("Immeasurablylongwordwithoutanyspaceinitatall", 24.0)] {
+        let rows = proof::page(&f, &f, &Look { name: "Sample Sans", words, weight: 400.0, size, leading: 1.4 }, page);
+        for r in &rows {
+            assert!(r.y > 0.0 && r.y < PAPER.1 - 20.0, "{name}: a row at {}", r.y);
+            assert!(r.letters.iter().all(|l| l.1 >= 20.0 && (l.1 < PAPER.0 || words.starts_with("Imm"))), "{name}");
+        }
+        if words == proof::ENGLISH { assert!(rows.iter().map(|r| r.letters.len()).sum::<usize>() > 100, "{name}"); pages.push(rows); }
+    } }
+    // It can be read again, with a shape for every letter.
+    let letters: usize = pages[3].iter().filter(|r| !r.label).map(|r| r.letters.len()).sum();
+    let back = sheet::read_pdf(proof::pdf(&f, &f, &pages[3..])).unwrap();
+    assert!(back.loose.len() + back.letters.len() >= letters, "{} of {letters}", back.loose.len());
+    let pdf = proof::pdf(&f, &f, &pages);
+    let text = String::from_utf8(pdf.clone()).unwrap();
+    assert!(text.starts_with("%PDF-1.4") && text.contains("/Count 4") && pdf.len() < 900_000, "{}", pdf.len());
+    // Every object is where the table says.
+    let table = &text[text.rfind("xref\n0 ").unwrap()..];
+    for (i, l) in table.lines().skip(3).take_while(|l| l.ends_with("n ")).enumerate() { let at: usize = l[..10].parse().unwrap(); assert!(text[at..].starts_with(&format!("{} 0 obj", i + 1))); }
 }

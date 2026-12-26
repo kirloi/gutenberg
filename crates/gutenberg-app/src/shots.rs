@@ -712,6 +712,19 @@ fn pictures() {
             shot(&mut h, &format!("trap-{name}"));
         }
     };
+    let paper = || {
+        for (page, name) in gutenberg_core::proof::PAGES {
+            let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+            app(&mut h).test.page = page;
+            app(&mut h).go(Tab::Test);
+            shot(&mut h, &format!("test-{name}"));
+            if page == gutenberg_core::proof::Page::Text { for (n, b) in app(&mut h).sheets(true).unwrap().into_iter().chain(app(&mut h).sheets(false).unwrap()) { std::fs::write(format!("{folder}/{n}"), b).unwrap(); } }
+        }
+        let mut h = open(quiet(), [390.0, 780.0], egui::Theme::Dark, true);
+        app(&mut h).test.night = true;
+        app(&mut h).go(Tab::Test);
+        shot(&mut h, "test-phone");
+    };
     let shared = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         let p = app(&mut h).new_project();
@@ -831,6 +844,7 @@ fn pictures() {
         s.spawn(whole);
         s.spawn(versions);
         s.spawn(shared);
+        s.spawn(paper);
         s.spawn(details);
         s.spawn(scratch);
         s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));

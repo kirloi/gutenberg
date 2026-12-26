@@ -64,9 +64,9 @@ impl App {
         if !phone {
             let words = all.width() > 900.0;
             let w = if words { 96.0 } else { 40.0 };
-            let r = Rect::from_center_size(bar.center(), vec2(w * 4.0 + 4.0, 36.0));
+            let r = Rect::from_center_size(bar.center(), vec2(w * 5.0 + 4.0, 36.0));
             ui.painter().rect_filled(r, ROUND + 2.0, b.tile);
-            for (i, t) in [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family].into_iter().enumerate() {
+            for (i, t) in [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family, Tab::Test].into_iter().enumerate() {
                 let c = Rect::from_min_size(r.min + vec2(2.0 + i as f32 * w, 2.0), vec2(w, 32.0));
                 let resp = ui.interact(c, egui::Id::unique(("page", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let on = self.tab == t;
@@ -95,7 +95,7 @@ impl App {
                 self.ruler(ui, r);
             } else { all.max.y -= 8.0; }
             // Letters needs no second part; the others share the height by what they need.
-            let share = match self.tab { Tab::Letters => 1.0, Tab::Draw => 0.6, Tab::Kern if self.all_weights => 0.62, Tab::Kern => 0.44, Tab::Family => 0.56, Tab::Export => 0.32 };
+            let share = match self.tab { Tab::Letters => 1.0, Tab::Draw => 0.6, Tab::Kern if self.all_weights => 0.62, Tab::Kern => 0.44, Tab::Family | Tab::Test => 0.56, Tab::Export => 0.32 };
             let stage = Rect::from_min_size(all.min, vec2(all.width(), all.height() * share));
             let side = Rect::from_min_max(pos2(all.left() + 10.0, stage.bottom() + 10.0), pos2(all.right() - 10.0, all.bottom()));
             self.stage(ui, stage, side, true);
@@ -176,7 +176,7 @@ impl App {
                 if !to_draw.is_empty() { ui.add_space(6.0); if count_row(ui, "Still to draw", to_draw.len(), self.show == Show::ToDraw) { to = Some(Show::ToDraw); } }
                 if let Some(s) = to { self.show = s; self.find.clear(); }
             }
-            Tab::Family | Tab::Export => crate::app::scroll(ui, "what is in it", |ui| {
+            Tab::Family | Tab::Test | Tab::Export => crate::app::scroll(ui, "what is in it", |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 heading(ui, "Weights");
                 weight_picker(ui, &mut self.project.weights);
@@ -227,13 +227,14 @@ impl App {
             Tab::Draw => self.points(ui, stage, side, phone),
             Tab::Kern => self.kerning(ui, stage, side, phone),
             Tab::Family => self.weights(ui, stage, side),
+            Tab::Test => self.testing(ui, stage, side),
             Tab::Export => self.export(ui, stage, side, phone),
         }
     }
 
     fn thumb_bar(&mut self, ui: &mut Ui, r: Rect) {
         let b = brand(ui);
-        let w = r.width() / 5.0;
+        let w = r.width() / Tab::ALL.len() as f32;
         for (i, t) in Tab::ALL.into_iter().enumerate() {
             let c = Rect::from_min_size(pos2(r.left() + i as f32 * w, r.top()), vec2(w, r.height()));
             let resp = ui.interact(c, egui::Id::unique(("tab", i)), Sense::click());

@@ -15,12 +15,12 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// The five things there are to do, in the order a font is made.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Letters, Draw, Kern, Family, Export }
+pub enum Tab { Letters, Draw, Kern, Family, Test, Export }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family, Tab::Export];
-    pub fn title(self) -> &'static str { ["Letters", "Draw", "Kerning", "Family", "Export"][self as usize] }
-    pub fn icon(self) -> Icon { [Icon::Letters, Icon::Points, Icon::Kern, Icon::Weight, Icon::Export][self as usize] }
+    pub const ALL: [Tab; 6] = [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family, Tab::Test, Tab::Export];
+    pub fn title(self) -> &'static str { ["Letters", "Draw", "Kerning", "Family", "Test", "Export"][self as usize] }
+    pub fn icon(self) -> Icon { [Icon::Letters, Icon::Points, Icon::Kern, Icon::Weight, Icon::Page, Icon::Export][self as usize] }
 }
 
 /// Which letters the Letters page shows.
@@ -95,6 +95,7 @@ pub struct App {
     /// Shapes from a PDF or an SVG that don't say which letters they are, and what was typed for them.
     pub loose: Vec<BezPath>,
     pub loose_names: String,
+    pub test: crate::paper::Test,
     pub what: What,
     pub format: Format,
     /// Where the drawing came from, and when it was last read.
@@ -122,7 +123,7 @@ impl App {
         let mut app = App {
             start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
-            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
+            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
         };
         app.sample();

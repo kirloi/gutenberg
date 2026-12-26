@@ -275,3 +275,15 @@ fn letters_share_their_parts() {
     step(&mut p, &|p| for c in "nhm".chars() { p.layers.get_mut(&c).unwrap().truncate(1); });
     assert_eq!(p.parts.len(), 1);
 }
+
+#[test]
+fn shapes_that_only_touch_are_both_there() {
+    use gutenberg_core::{family::stack, kurbo::BezPath, Layer, Mode};
+    let part = |d: &str| Layer::new("Part", &outline::from_path(&BezPath::from_svg(d).unwrap()), Mode::Add);
+    let (stem, arch) = (part("M80 0 H165 V520 H80 Z"), part("M165 330 C165 410 215 448 285 448 C355 448 395 405 395 325 V0 H480 V340 C480 460 410 532 305 532 C235 532 190 500 165 455 Z"));
+    let one = |l: &Layer| { let o = stack(vec![], &[l.clone()], &mut vec![]); println!("one {:?}", outline::path(&o).to_svg()); o.iter().map(|c| c.area()).sum::<f64>() };
+    let both = stack(vec![], &[stem.clone(), arch.clone()], &mut vec![]);
+    println!("both {:?}", outline::path(&both).to_svg());
+    let area: f64 = both.iter().map(|c| c.area()).sum();
+    assert!((area - one(&stem) - one(&arch)).abs() < 5.0, "{area}");
+}

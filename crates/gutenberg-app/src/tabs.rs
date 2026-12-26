@@ -341,7 +341,7 @@ impl App {
     }
 
     /// A page that needs letters, before there are any.
-    fn nothing(&self, ui: &mut Ui, stage: Rect) {
+    pub fn nothing(&self, ui: &mut Ui, stage: Rect) {
         let b = brand(ui);
         ui.painter().text(stage.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "No letters yet", crate::theme::bold(24.0), b.ink);
         ui.painter().text(stage.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, "Draw one, or open a drawing.", text(14.0), b.quiet);
