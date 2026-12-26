@@ -143,6 +143,14 @@ pub(crate) fn combine(a: &BezPath, b: &BezPath, op: i64, notes: &mut Vec<String>
     }
 }
 
+/// What a path covers, without the lines inside it where it lies over itself.
+pub(crate) fn whole(path: &BezPath) -> BezPath {
+    match binary_op(path, &BezPath::new(), FillRule::NonZero, BinaryOp::Union) {
+        Ok(c) => c.contours().fold(BezPath::new(), |mut s, c| { s.extend(c.path.elements().iter().copied()); s }),
+        Err(_) => path.clone(),
+    }
+}
+
 /// "{0.5, 1}"
 fn pair(v: &Value) -> Option<Point> {
     let s = v.as_str()?.trim_matches(|c| c == '{' || c == '}');

@@ -65,7 +65,7 @@ fn a_letter_can_go_without() {
 #[test]
 fn layers_add_and_cut_in_every_weight() {
     let b = |y0: f64, y1: f64| format!("M-50 {y0} L900 {y0} L900 {y1} L-50 {y1} Z");
-    let l = |path: String, mode| Layer { name: "x".into(), path, mode, on: true };
+    let l = |path: String, mode| Layer { name: "x".into(), path, mode, ..Layer::default() };
     let plain = Family::build(&sample()).unwrap();
     let mut p = sample();
     p.layers.insert('I', vec![l(b(300.0, 340.0), Mode::Cut)]);
@@ -160,7 +160,7 @@ fn a_round_in_many_pieces_becomes_four() {
 #[test]
 fn a_trap_bends_with_the_arch_and_keeps_its_width() {
     let mut drawn = sample();
-    drawn.layers.insert('Ω', vec![Layer { name: "Wedge".into(), path: "M0 700 L250 0 L350 0 L600 700 L500 700 L300 140 L100 700 Z".into(), mode: Mode::Add, on: true }]);
+    drawn.layers.insert('Ω', vec![Layer { name: "Wedge".into(), path: "M0 700 L250 0 L350 0 L600 700 L500 700 L300 140 L100 700 Z".into(), mode: Mode::Add, ..Layer::default() }]);
     let with = |t: Traps| { let f = Family::build(&Project { traps: Traps { on: true, ..t }, ..drawn.clone() }).unwrap(); fits(&f, "bent"); f };
     let straight = with(Traps::default());
     for tip in [Tip::Square, Tip::Round, Tip::Point] { for bend in [0.5, 1.0, 2.0] { with(Traps { tip, bend, depth: 160.0, ..Traps::default() }); } }
@@ -245,7 +245,7 @@ fn a_drawing_comes_apart_and_goes_back_together() {
     assert!(!p.letters.contains_key(&'n') && !p.bare.contains(&'n'));
     // A quick rebuild notices a drawing put away.
     let mut q = sample();
-    q.layers.insert('o', vec![Layer { name: "Box".into(), path: "M0 0 H100 V500 H0 Z".into(), mode: Mode::Add, on: true }]);
+    q.layers.insert('o', vec![Layer { name: "Box".into(), path: "M0 0 H100 V500 H0 Z".into(), mode: Mode::Add, ..Layer::default() }]);
     let was = Family::build(&q).unwrap();
     let mut r = q.clone();
     r.bare.insert('o');

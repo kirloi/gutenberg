@@ -1,5 +1,5 @@
-//! How the window is laid out: files, pages and settings along the top, the page in the middle with the
-//! tools on it, what it is made of on the left, what is in hand on the right, and the weights under it.
+//! How the window is laid out: files, pages and settings along the top, and while drawing the tools under
+//! them; the page in the middle, what it is made of on the left, what is in hand on the right, and the weights under it.
 //! On a phone the page is on top, what is in hand under it, then the weights and the pages, all in
 //! reach of a thumb.
 
@@ -9,7 +9,6 @@ use crate::parts::*;
 use crate::platform;
 use crate::settings::{Over, Pane};
 use crate::theme::{brand, medium, semi, text, ROUND};
-use crate::tools::Tool;
 use gutenberg_core::kerning::stop;
 use gutenberg_core::kurbo::{Affine, BezPath};
 use gutenberg_core::{names, outline, Glyph};
@@ -102,13 +101,22 @@ impl App {
             self.stage(ui, stage, side, true);
             return self.windows_over(ui);
         }
+        let drawing = self.tab == Tab::Draw && self.loose.is_empty();
+        if drawing {
+            let strip = Rect::from_min_size(all.min, vec2(all.width(), 40.0));
+            self.tool_strip(ui, strip.shrink2(vec2(8.0, 4.0)), false);
+            all.min.y = strip.bottom();
+            ui.painter().hline(all.x_range(), all.top(), line);
+        }
         let (left, right) = if all.width() > 1000.0 { (212.0, 276.0) } else { (160.0, 256.0) };
+        // While drawing, both sides can be put away for a larger page.
+        let (left, right) = (if drawing && !self.settings.left { 0.0 } else { left }, if drawing && !self.settings.right { 0.0 } else { right });
         let list = Rect::from_min_max(all.min, pos2(all.left() + left, all.bottom()));
         let side = Rect::from_min_max(pos2(all.right() - right, all.top()), all.max);
         let mut stage = Rect::from_min_max(pos2(list.right(), all.top()), pos2(side.left(), all.bottom()));
         ui.painter().rect_filled(stage, 0.0, b.hero);
-        for x in [list.right(), side.left()] { ui.painter().vline(x, all.y_range(), line); }
-        place(ui, "sidebar", list.shrink2(vec2(10.0, 10.0)), |ui| self.sidebar(ui));
+        if left > 0.0 { ui.painter().vline(list.right(), all.y_range(), line); place(ui, "sidebar", list.shrink2(vec2(10.0, 10.0)), |ui| self.sidebar(ui)); }
+        if right > 0.0 { ui.painter().vline(side.left(), all.y_range(), line); }
         if ruled {
             let r = Rect::from_min_max(pos2(stage.left(), stage.bottom() - 104.0), stage.max);
             ui.painter().rect_filled(r, 0.0, b.card);
@@ -116,7 +124,7 @@ impl App {
             stage.max.y = r.top();
             self.ruler(ui, r.shrink2(vec2(10.0, 4.0)));
         }
-        self.stage(ui, stage, Rect::from_min_max(side.min + vec2(16.0, 10.0), side.max - vec2(16.0, 0.0)), false);
+        self.stage(ui, stage, if right > 0.0 { Rect::from_min_max(side.min + vec2(16.0, 10.0), side.max - vec2(16.0, 0.0)) } else { Rect::NOTHING }, false);
         self.windows_over(ui);
     }
 
@@ -177,9 +185,15 @@ impl App {
             }),
             Tab::Draw | Tab::Kern => {
                 if self.tab == Tab::Draw {
-                    group_name(ui, &format!("Layers of {}", self.letter));
-                    self.layer_list(ui);
-                    ui.add_space(8.0);
+                    if fold(ui, "Layers", &format!("Layers of {}", self.letter), None) {
+                        self.layer_actions(ui);
+                        ui.add_space(4.0);
+                        // Many layers scroll, and leave the letters their room.
+                        let most = ui.available_height() * 0.5;
+                        egui::ScrollArea::vertical().id_salt("layers").max_height(most).auto_shrink([false, true]).show(ui, |ui| self.layer_list(ui));
+                        ui.add_space(8.0);
+                    }
+                    if !fold(ui, "Letters", "Letters", None) { return; }
                 }
                 let r = ui.available_rect_before_wrap();
                 place(ui, "case", r, |ui| self.case(ui, if r.width() > 170.0 { 4 } else { 3 }));
@@ -373,8 +387,7 @@ impl App {
             }
         });
         if let Some(c) = picked {
-            if c != self.letter { self.chosen.clear(); self.take_tool(Tool::Select); }
-            self.letter = c;
+            self.turn_to(c);
             // While writing, the case sets type.
             if self.tab == Tab::Kern { if let Some(f) = &self.family { self.space.write(&c.to_string(), f); } }
         }

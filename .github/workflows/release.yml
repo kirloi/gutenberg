@@ -1,0 +1,37 @@
+name: Release
+# A tag becomes a release with the apps in it. They are the ones main was tested and built with, so nothing is
+# compiled twice: it waits for that build, or takes it when the tag came later.
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+  actions: read
+concurrency: release-${{ github.event.workflow_run.head_sha || github.sha }}
+jobs:
+  release:
+    if: github.event_name == 'push' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - run: |
+          tag=$(git tag --points-at "$COMMIT" 'v*' | sort -V | tail -1)
+          built=$(gh run list --workflow build.yml --branch main --commit "$COMMIT" --event push --status success --json databaseId -q '.[0].databaseId // empty')
+          if [ -z "$tag" ] || [ -z "$built" ]; then echo "Nothing to release yet: tag '$tag', build '$built'."; exit 0; fi
+          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag is released already."; exit 0; fi
+          gh run download "$built" --dir apps
+          bash .github/pack.sh "${tag#v}" apps out
+          # The tag says what is new. Fetched as a commit it would only have the commit's words.
+          git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+          git tag -l --format='%(contents:body)' "$tag" > notes.md
+          gh release create "$tag" out/* --verify-tag --latest --title "Gutenberg ${tag#v}" --notes-file notes.md

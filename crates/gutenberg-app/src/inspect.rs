@@ -1,0 +1,355 @@
+//! The inspector: what can be done to what is in hand, each part to fold away, and every button a picture
+//! of what it does. With the pointer on one, the page shows what it would come to.
+
+use crate::app::{percent, scroll, signed, weight_name, App};
+use crate::draw::Icon;
+use crate::edit::{Align, Do, Editor};
+use crate::layers::{icon_of, Deed};
+use crate::parts::*;
+use egui::{Rect, Ui};
+use gutenberg_core::blocks::Corner;
+use gutenberg_core::details::{dress, SERIFS};
+use gutenberg_core::kurbo::{BezPath, Rect as KRect, Shape as _};
+use gutenberg_core::outline::{self, Bend, Outline};
+use gutenberg_core::{family, names, Blocks, Cap, Layer, Line, Metrics, Mode, Serifs, Side, Tip, Traps, Trim};
+use crate::window::place;
+
+/// What the page knows about the letter on it.
+pub struct Here { pub phone: bool, /// Made from a letter and its accent.
+    pub built: bool, /// Which of the drawn weights it is seen in, if any.
+    pub end: Option<usize>, pub shift: f64, pub top: f64, pub space: (f64, f64), pub stem: f64 }
+
+/// What was decided here.
+#[derive(Default)]
+pub struct Said { pub changed: bool, /// Whole layers were moved about.
+    pub deed: bool, pub letter: Option<char>, pub weight: Option<f64>, pub forget: bool }
+
+/// What shapes can do to each other. The same names for a layer over others and for several made into one.
+const OVER: [(Mode, &str, &str); 5] = [(Mode::Add, "Add", "Puts it on what is under it"), (Mode::Cut, "Cut", "Takes it out of what is under it"), (Mode::Cross, "Cross", "Leaves only what both have"), (Mode::Except, "Except", "Leaves out what both have"), (Mode::Guide, "Guide", "Only to draw by")];
+const INTO: [&str; 4] = ["Everything in any of them", "The lowest, without the ones over it", "Only what they all have", "Without what two of them share"];
+
+const H: f32 = 34.0;
+fn whole(v: f64) -> String { format!("{v:.0}") }
+fn degrees(v: f64) -> String { format!("{v:.0}°").replace('-', "−") }
+
+/// The foot of a stem with each kind of serif on it.
+fn serif_pictures() -> &'static [BezPath] {
+    static ALL: std::sync::OnceLock<Vec<BezPath>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let stem = outline::from_path(&KRect::new(0.0, 0.0, 90.0, 700.0).to_path(0.1));
+        let plain = [stem.clone(), stem.clone(), stem];
+        SERIFS.iter().map(|(_, k)| outline::path(&dress('l', &plain, &Metrics::default(), [80.0; 3], &Serifs { on: true, ..*k }, &Traps::default())[1])).collect()
+    })
+}
+
+fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
+    for (row, pictures) in SERIFS.chunks(3).zip(serif_pictures().chunks(3)) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let w = (ui.available_width() - 12.0) / 3.0;
+            for ((name, k), path) in row.iter().zip(pictures) {
+                let k = Serifs { on: true, ..*k };
+                if picture_tile(ui, path, name, *s == k, w).clicked() { *s = k; }
+            }
+        });
+    }
+    let home = SERIFS.iter().map(|k| k.1).min_by(|a, b| { let d = |k: &Serifs| (k.thickness - s.thickness).abs() + (k.bracket - s.bracket).abs(); d(a).total_cmp(&d(b)) }).unwrap();
+    fader(ui, "Length", &whole(s.length), &mut s.length, 0.0..=150.0, home.length, H);
+    fader(ui, "Thickness", &whole(s.thickness), &mut s.thickness, 4.0..=140.0, home.thickness, H);
+    fader(ui, "Bracket", &whole(s.bracket), &mut s.bracket, 0.0..=260.0, home.bracket, H);
+    fader(ui, "Curve", &percent(s.curve), &mut s.curve, 0.0..=1.0, home.curve, H);
+    fader(ui, "Follows weight", &percent(s.grows), &mut s.grows, 0.0..=1.0, home.grows, H);
+}
+
+fn trap_controls(ui: &mut Ui, t: &mut Traps) {
+    fader(ui, "Width", &whole(t.width), &mut t.width, 6.0..=80.0, 26.0, H).on_hover_text("The same in every weight from Regular up.");
+    fader(ui, "Depth", &whole(t.depth), &mut t.depth, 10.0..=200.0, 70.0, H);
+
+    heading(ui, "Path");
+    let mut bent = t.bend != 0.0;
+    pick(ui, &mut bent, &[(false, Icon::Side, "Straight", "Straight in"), (true, Icon::Curve, "Follow curve", "Goes on as the curve beside it does")]);
+    if bent != (t.bend != 0.0) { t.bend = if bent { 1.0 } else { 0.0 }; }
+    if bent {
+        fader(ui, "Bend", &percent(t.bend), &mut t.bend, 0.1..=3.0, 1.0, H);
+        note(ui, "The edge of the arch goes on into the stem. Between two straight strokes it stays straight.");
+    }
+
+    heading(ui, "End");
+    pick(ui, &mut t.tip, &[(Tip::Square, Icon::TipFlat, "Flat", "Cut off"), (Tip::Round, Icon::TipRound, "Round", "Half a circle"), (Tip::Point, Icon::TipPoint, "Point", "Down to nothing")]);
+    if t.tip == Tip::Square {
+        let mut own = t.angle != 90.0;
+        pick(ui, &mut own, &[(false, Icon::TipFlat, "At 90°", "Square to the way it goes"), (true, Icon::Slant, "Own angle", "Cut at a slant")]);
+        if own != (t.angle != 90.0) { t.angle = if own { 60.0 } else { 90.0 }; }
+        // A hair off 90, or pulling past it would put the slider away.
+        if own { fader(ui, "Angle", &degrees(t.angle), &mut t.angle, 30.0..=150.0, 60.0, H); if t.angle == 90.0 { t.angle = 90.01; } }
+    }
+
+    heading(ui, "Corners");
+    fader(ui, "Up to", &degrees(t.open), &mut t.open, 30.0..=130.0, 68.0, H).on_hover_text("Past 90° the square corners of E and H get one too.");
+    choice(ui, &mut t.slanted, &[(true, "All joins"), (false, "Only on curves")]);
+}
+
+impl App {
+    /// What the letter's layers in hand cover, with these points.
+    fn covers(&self, e: &Editor) -> Outline {
+        let Some(all) = self.project.layers.get(&self.letter).filter(|_| !e.layers.is_empty()) else { return outline::softened(&e.outline) };
+        e.parts().into_iter().filter_map(|(i, o)| { let mut l = all.get(i)?.clone(); l.set(&o); Some(l.shape()) }).flatten().collect()
+    }
+
+    pub fn inspector(&mut self, ui: &mut Ui, side: Rect, here: &Here, editor: &mut Option<Editor>) -> Said {
+        let mut said = Said::default();
+        // The bar to scroll by lies in the margin, beside what is there and not over it.
+        place(ui, "letter", Rect::from_min_max(side.min, side.max + egui::vec2(13.0, 0.0)), |ui| scroll(ui, "letter", |ui| {
+            ui.set_max_width(side.width());
+            choice(ui, &mut self.styling, &[(false, "This letter"), (true, "Every letter")]);
+            if self.styling { return self.style(ui); }
+            self.this_letter(ui, here, editor, &mut said);
+        }));
+        said
+    }
+
+    fn this_letter(&mut self, ui: &mut Ui, here: &Here, editor: &mut Option<Editor>, said: &mut Said) {
+        let c = self.letter;
+        if here.phone && fold(ui, "Layers", "Layers", None) { let was = self.chosen.clone(); let old = self.project.layers.get(&c).cloned(); self.layer_actions(ui); said.deed |= was != self.chosen || old.as_ref() != self.project.layers.get(&c); self.layer_list(ui); }
+        if here.built {
+            let base = names::base(c);
+            note(ui, "Made from its letter and its accent. Change those, or draw it.");
+            if button(ui, &format!("Go to {base}"), true).clicked() { said.letter = Some(base); }
+            return;
+        }
+        // The one thing to do, and the one the pointer is on.
+        let (mut go, mut hot): (Option<Do>, Option<Do>) = (None, None);
+        let mut trial: Option<Outline> = None;
+        let mut hit = |r: egui::Response, d: Do| { if r.hovered() { hot = Some(d); } if r.clicked() { go = Some(d); } };
+        if !self.chosen.is_empty() { trial = self.layer_part(ui, here, said); }
+        if let (Some(e), Some(1)) = (editor.as_mut().filter(|e| !e.outline.is_empty()), here.end) {
+            if fold(ui, "Points", "Points", None) {
+                let some = e.any_picked();
+                let (smooth, curves) = (e.all_smooth(), e.all_curves());
+                let mut every = false;
+                for row in [
+                    [(Icon::Sharp, "Corner", Some(Do::Corner), !smooth, "Each side goes its own way"), (Icon::Smooth, "Smooth", Some(Do::Smooth), smooth, "One side goes on into the other"), (Icon::Side, "Straight", Some(Do::Straight), !curves, "The sides between the points"), (Icon::Curve, "Curved", Some(Do::Curved), curves, "The sides between the points")],
+                    [(Icon::AddPoint, "Add", Some(Do::Between), false, "One more between the points"), (Icon::LosePoint, "Remove", Some(Do::Remove), false, "The shape closes over it"), (Icon::Clean, "Clean up", Some(Do::Clean), false, "As few points as the shape needs, where a curve turns"), (Icon::Every, "Pick all", None, false, "Ctrl A")],
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let w = (ui.available_width() - 12.0) / 4.0;
+                        for (icon, name, d, on, what) in row {
+                            let can = some || matches!(d, None | Some(Do::Clean));
+                            let r = ui.add_enabled_ui(can, |ui| icon_tile(ui, icon, name, on && some, w)).inner.on_hover_text(what);
+                            if !can { continue; }
+                            match d { Some(d) => hit(r, d), None => every |= r.clicked() }
+                        }
+                    });
+                }
+                if every { e.pick_all(); }
+                if !some { note(ui, "Pick points on the page first, by a click or with a frame around them."); }
+            }
+            if e.corners() > 0 && fold(ui, "Corners", "Corners", None) {
+                let mut soft = e.soft();
+                if fader(ui, "Roundness", &whole(soft), &mut soft, 0.0..=200.0, 0.0, H).on_hover_text("Of the points picked, or of every corner when none is. It follows the curves beside it, and stays as easy to change.").changed() { said.changed |= e.act(Do::Soft(soft.round()), here.top, here.space); }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 12.0) / 4.0;
+                    for (bend, icon, name, what) in [(Bend::Round, Icon::BendRound, "Round", "From one side into the other"), (Bend::Straight, Icon::BendStraight, "Bevel", "Straight across"), (Bend::Scoop, Icon::BendScoop, "Scoop", "A round that goes in"), (Bend::Notch, Icon::BendNotch, "Notch", "A square step in")] { hit(icon_tile(ui, icon, name, soft > 0.0 && e.bend() == bend, w).on_hover_text(what), Do::Bend(bend)); }
+                });
+            }
+            if fold(ui, "Place", "Place", None) {
+                said.changed |= place_numbers(ui, e, here.shift);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 12.0) / 4.0;
+                    for (icon, name, d) in [(Icon::FlipAcross, "Flip left to right", Do::FlipAcross), (Icon::FlipDown, "Turn upside down", Do::FlipDown), (Icon::TurnLeft, "A quarter turn left", Do::TurnLeft), (Icon::TurnRight, "A quarter turn right", Do::TurnRight)] { hit(icon_cell(ui, icon, name, true, w), d); }
+                });
+                let things = e.things();
+                if things > 0 { ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 28.0) / 8.0;
+                    for (icon, name, how) in [(Icon::AlignLeft, "Align left", Align::Left), (Icon::AlignCentre, "Align centres", Align::Centre), (Icon::AlignRight, "Align right", Align::Right), (Icon::AlignTop, "Align tops", Align::Top), (Icon::AlignMiddle, "Align middles", Align::Middle), (Icon::AlignBottom, "Align bottoms", Align::Bottom)] { hit(icon_cell(ui, icon, name, true, w), Do::Align(how)); }
+                    for (icon, name, across) in [(Icon::SpaceAcross, "Space out across", true), (Icon::SpaceDown, "Space out down", false)] { let r = icon_cell(ui, icon, name, things > 2, w); if things > 2 { hit(r, Do::SpaceOut(across)); } }
+                }); }
+            }
+            if let Some(d) = go { said.changed |= e.act(d, here.top, here.space); self.done = Some(d); }
+            if hot != self.done { self.done = None; }
+            if let Some(d) = hot.filter(|d| self.done != Some(*d) && *d != Do::Remove) { let mut t = e.clone(); if t.act(d, here.top, here.space) && t.outline != e.outline { trial = Some(self.covers(&t)); } }
+        }
+        if trial.is_some() || self.shown_trial { self.shown_trial = trial.is_some(); ui.ctx().request_repaint(); }
+        self.trial = trial;
+
+        if self.chosen.is_empty() { match here.end {
+            None => {
+                // Correcting is done where it is drawn: in the Regular, or at the end this weight leans to.
+                let ends = if self.weight < 400.0 { [200.0, 400.0] } else { [400.0, 900.0] };
+                note(ui, &format!("Made from {} and {}. Correct it there.", weight_name(ends[0]), weight_name(ends[1])));
+                ui.horizontal_wrapped(|ui| for w in ends { if button(ui, &weight_name(w), true).clicked() { said.weight = Some(w); } });
+            }
+            Some(1) => {}
+            Some(e) => if fold(ui, "Weight", &format!("{c} in {}", weight_name(self.weight)), None) {
+                let trims = if e == 0 { &mut self.project.thin_trims } else { &mut self.project.heavy_trims };
+                let mut t = trims.get(&c).copied().unwrap_or_default();
+                let x = fader(ui, "Stroke", &percent(t.stroke), &mut t.stroke, 0.4..=1.6, 1.0, 36.0).changed();
+                let y = fader(ui, "Width", &percent(t.width), &mut t.width, 0.7..=1.3, 1.0, 36.0).changed();
+                if x || y { if t == Trim::default() { trims.remove(&c); } else { trims.insert(c, t); } }
+                note(ui, "Points can move here. Add or remove them in Regular.");
+            }
+        } }
+        if here.end == Some(1) && fold(ui, "Space around", "Space around", None) { self.room(ui, c); }
+        self.details(ui, c);
+        let touched = self.project.edits.contains_key(&c) || self.project.thin_fixes.contains_key(&c) || self.project.heavy_fixes.contains_key(&c);
+        if self.chosen.is_empty() && touched && button(ui, "Back to the drawing", true).clicked() { said.forget = true; }
+        if !here.phone { ui.add_space(4.0); note(ui, "Shift click picks one more. Double-click a side to add a point, a point to make it smooth. Shift keeps to 45° and 90°, Alt breaks a smooth point. Hold Space to see the letter alone."); }
+    }
+
+    /// The layer in hand, or the several. Gives back what the button under the pointer would make.
+    fn layer_part(&mut self, ui: &mut Ui, here: &Here, said: &mut Said) -> Option<Outline> {
+        let c = self.letter;
+        let several = self.chosen.len() > 1;
+        if !fold(ui, "Layer", if several { "Make one shape" } else { "Layer" }, None) { return None; }
+        let mut trial = None;
+        if several {
+            let mut into = None;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let w = (ui.available_width() - 12.0) / 4.0;
+                for ((mode, name, _), what) in OVER.into_iter().zip(INTO) {
+                    let r = icon_tile(ui, icon_of(mode), name, false, w).on_hover_text(what);
+                    if r.clicked() { into = Some(mode); } else if r.hovered() { trial = Some(self.merged(mode)); }
+                }
+            });
+            if let Some(m) = into { self.deed(Deed::Merge(m)); said.deed = true; return None; }
+        } else {
+            let i = self.chosen[0];
+            let start = if self.project.bare.contains(&c) { vec![] } else { self.family.as_ref().and_then(|f| f.drawn.get(&c)).cloned().unwrap_or_default() };
+            let Some(all) = self.project.layers.get_mut(&c) else { return None };
+            let Some(l) = all.get_mut(i) else { return None };
+            ui.add(egui::TextEdit::singleline(&mut l.name).margin(egui::Margin::symmetric(12, 8)).desired_width(f32::INFINITY)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Layer name"));
+            let hot = pick(ui, &mut l.mode, &OVER.map(|(m, name, what)| (m, icon_of(m), name, what)));
+            let mut line = l.line.is_some();
+            if pick(ui, &mut line, &[(false, Icon::Filled, "Filled", "The points are its edge"), (true, Icon::Line, "Line", "The points are its middle, and it has a thickness")]).is_some() { let mut k = l.clone(); k.line = if line { None } else { Some(self.nib.unwrap_or(Line { width: here.stem.round(), ..Line::default() })) }; trial = Some(k.shape()); }
+            if line != l.line.is_some() { l.line = line.then(|| self.nib.unwrap_or(Line { width: here.stem.round(), ..Line::default() })); said.deed = true; }
+            if let Some(k) = &mut l.line {
+                let was = *k;
+                fader(ui, "Thickness", &whole(k.width), &mut k.width, 4.0..=300.0, here.stem.round(), H);
+                pick(ui, &mut k.cap, &[(Cap::Flat, Icon::CapFlat, "Flat", "Ends where the points do"), (Cap::Round, Icon::CapRound, "Round", "Half a circle past the points"), (Cap::Square, Icon::CapSquare, "Square", "As far past the points, and square")]);
+                pick(ui, &mut k.round, &[(false, Icon::Sharp, "Sharp turns", "Corners as drawn"), (true, Icon::BendRound, "Round turns", "Round on the outside")]);
+                fader(ui, "Thin strokes", &percent(k.thin), &mut k.thin, 0.05..=1.0, 1.0, H).on_hover_text("As with a broad pen: how thick it is along the nib, beside across it.");
+                if k.thin < 0.995 { fader(ui, "Pen angle", &degrees(k.angle), &mut k.angle, -90.0..=90.0, 30.0, H); }
+                if *k != was { self.nib = Some(*k); }
+            }
+            fader(ui, "Grow", &signed(l.grow), &mut l.grow, -80.0..=80.0, 0.0, H).on_hover_text("Larger or smaller all around, by as much everywhere.");
+            l.grow = l.grow.round();
+            if let Some(mode) = hot { let mut k: Vec<Layer> = all.clone(); k[i].mode = mode; trial = Some(family::stack(start, &k, &mut vec![])); }
+        }
+        let mut put = false;
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.put_on).hint_text("HEFT").margin(egui::Margin::symmetric(12, 8)).desired_width(ui.available_width() - 150.0)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Letters to put it on"));
+            put = button(ui, "Put on these", !self.put_on.trim().is_empty()).clicked();
+        });
+        if put {
+            let new: Vec<Layer> = self.chosen.iter().filter_map(|&k| self.project.layers.get(&c)?.get(k).cloned()).collect();
+            for k in std::mem::take(&mut self.put_on).chars().filter(|k| !k.is_whitespace() && *k != c) { self.project.layers.entry(k).or_default().extend(new.iter().cloned()); }
+        }
+        trial
+    }
+
+    /// Ink traps and serifs, seen from one letter: whether it has them, and whether they are everyone's or its own.
+    fn details(&mut self, ui: &mut Ui, c: char) {
+        let p = &mut self.project;
+        let mut own = p.own.get(&c).copied().unwrap_or_default();
+        let mut off = p.without.get(&c).copied().unwrap_or_default();
+        let (traps, serifs) = (p.traps_of(c), p.serifs_of(c));
+        let words = [(false, "On every letter"), (true, "Only on this")];
+        macro_rules! detail { ($title:literal, $field:ident, $now:expr, $controls:ident) => {
+            let mut on = $now.on;
+            let open = fold(ui, $title, $title, Some(&mut on));
+            if on != $now.on {
+                off.$field = false;
+                if on { if !own.$field.unwrap_or(p.$field).on { own.$field = Some({ let mut k = $now; k.on = true; k }); } }
+                else if p.$field.on { off.$field = true; } else { own.$field = None; }
+            }
+            if open {
+                let mut only = own.$field.is_some();
+                if choice(ui, &mut only, &words) { if only { own.$field = Some(p.$field); } else if let Some(k) = own.$field.take() { if !p.$field.on { p.$field = k; } } }
+                if let Some(k) = &mut own.$field { $controls(ui, k); } else { $controls(ui, &mut p.$field); }
+            }
+        } }
+        detail!("Ink traps", traps, traps, trap_controls);
+        detail!("Serifs", serifs, serifs, serif_controls);
+        if own == Default::default() { p.own.remove(&c); } else { p.own.insert(c, own); }
+        if off == Default::default() { p.without.remove(&c); } else { p.without.insert(c, off); }
+    }
+
+    /// The space at the sides of one letter.
+    pub fn room(&mut self, ui: &mut Ui, c: char) {
+        let mut s = self.project.sides.get(&c).copied().unwrap_or_default();
+        let l = fader(ui, "Room at left", &signed(s.left), &mut s.left, -80.0..=80.0, 0.0, 36.0).changed();
+        let r = fader(ui, "Room at right", &signed(s.right), &mut s.right, -80.0..=80.0, 0.0, 36.0).changed();
+        if l || r { s = Side { left: s.left.round(), right: s.right.round() }; if s == Side::default() { self.project.sides.remove(&c); } else { self.project.sides.insert(c, s); } }
+    }
+
+    /// What goes for every letter: the part of the inspector that is always the same.
+    pub fn style(&mut self, ui: &mut Ui) {
+        let p = &mut self.project;
+
+        if fold(ui, "Every shape", "Shape", None) {
+        if p.blocks.is_none() || !p.letters.is_empty() {
+            fader(ui, "Width", &percent(p.width), &mut p.width, 0.55..=1.6, 1.0, H);
+            fader(ui, "Bars", &percent(p.contrast), &mut p.contrast, 0.2..=1.3, 1.0, H);
+        }
+        let mut mono = p.mono.is_some();
+        choice(ui, &mut mono, &[(false, "Own widths"), (true, "Monospaced")]);
+        if mono != p.mono.is_some() { p.mono = mono.then_some(p.blocks.map_or(600.0, |b| b.width + b.slit)); }
+        if let Some(w) = &mut p.mono { fader(ui, "Each letter takes", &whole(*w), w, 300.0..=1000.0, 600.0, H); }
+        }
+
+        if fold(ui, "Every serif", "Serifs", Some(&mut p.serifs.on)) {
+            serif_controls(ui, &mut p.serifs);
+        }
+
+        if fold(ui, "Every trap", "Ink traps", Some(&mut p.traps.on)) {
+            trap_controls(ui, &mut p.traps);
+        }
+
+        let mut on = p.blocks.is_some();
+        let open = fold(ui, "Blocks", "Blocks", Some(&mut on));
+        if on != p.blocks.is_some() {
+            p.blocks = on.then(Blocks::default);
+            if p.letters.is_empty() { p.mono = p.blocks.map(|b| b.width + b.slit); }
+        }
+        if let Some(k) = p.blocks.as_mut().filter(|_| open) {
+            let before = *k;
+            if !p.letters.is_empty() { note(ui, "They fill in the letters you haven’t drawn."); }
+            fader(ui, "Fill", &percent(k.fill), &mut k.fill, 0.0..=1.0, 1.0, H);
+            fader(ui, "Slits", &whole(k.slit), &mut k.slit, 8.0..=110.0, 30.0, H);
+            fader(ui, "Width", &whole(k.width), &mut k.width, 260.0..=900.0, 520.0, H);
+            if k.fill > 0.995 { note(ui, "Solid: only the slits are left, so the weights above Regular look the same."); }
+            choice(ui, &mut k.unicase, &[(false, "Small letters"), (true, "Only capitals")]);
+            if !k.unicase { fader(ui, "Their height", &whole(k.x_height), &mut k.x_height, 380.0..=600.0, 520.0, H); }
+            pick(ui, &mut k.corner, &[(Corner::Square, Icon::Sharp, "Square", "As sharp as they come"), (Corner::Round, Icon::BendRound, "Round", "A part of a circle"), (Corner::Cut, Icon::BendStraight, "Cut", "Straight across")]);
+            if k.corner != Corner::Square { fader(ui, "Corners", &whole(k.radius), &mut k.radius, 4.0..=240.0, 60.0, H); }
+            if (before.width, before.slit) != (k.width, k.slit) { if let Some(m) = &mut p.mono { *m += k.width + k.slit - before.width - before.slit; } }
+        }
+    }
+}
+
+/// Where it is and how large, and how far it was turned and slanted since it was taken in hand.
+fn place_numbers(ui: &mut Ui, e: &mut Editor, shift: f64) -> bool {
+    let half = (ui.available_width() - 6.0) / 2.0;
+    let Some(f) = e.frame() else { return false };
+    let (mut x, mut y, mut w, mut h) = (f.x0 + shift, f.y0.round() + 0.0, f.width(), f.height());
+    let [mut turn, mut slant] = e.tilt;
+    let (mut hit, mut tilted) = (false, false);
+    let pair = |ui: &mut Ui, a: (&str, &mut f64), b: (&str, &mut f64)| ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; number(ui, a.0, a.1, half) | number(ui, b.0, b.1, half) }).inner;
+    hit |= pair(ui, ("X", &mut x), ("Y", &mut y));
+    hit |= pair(ui, ("W", &mut w), ("H", &mut h));
+    tilted |= pair(ui, ("Turn", &mut turn), ("Slant", &mut slant));
+    if hit { e.set_frame(f, KRect::new(x - shift, y, x - shift + w.max(0.0), y + h.max(0.0))); }
+    if tilted {
+        if turn != e.tilt[0] { e.turn(turn - e.tilt[0]); }
+        // Slanted by the difference of the two, so that going back to 0 is going back.
+        let slant = slant.clamp(-75.0, 75.0);
+        if slant != e.tilt[1] { let t = |d: f64| d.to_radians().tan(); e.slant((t(slant) - t(e.tilt[1])).atan().to_degrees()); }
+        e.tilt = [turn, slant];
+    }
+    hit || tilted
+}

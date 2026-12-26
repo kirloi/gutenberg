@@ -4,7 +4,7 @@
 use crate::draw;
 use crate::theme::{brand, medium};
 use gutenberg_core::kurbo::{CubicBez, ParamCurve, ParamCurveNearest, Point, Rect as KRect, Vec2 as KVec};
-use gutenberg_core::outline::{self, tangent, Outline};
+use gutenberg_core::outline::{self, tangent, Bend, Outline};
 use gutenberg_core::Mode;
 use egui::{pos2, vec2, Align2, Color32, Key, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use std::collections::BTreeSet;
@@ -13,8 +13,10 @@ type At = (usize, usize);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hold { Node(At), Handle(At, bool), Side(At, f64), /// A whole contour, taken by its inside.
-    Body(usize), Frame, Page }
+    Body(usize), /// The box around whole shapes: which side or corner, as -1, 0 or 1 across and up.
+    Grip(i8, i8), Turn, Frame, Page }
 
+#[derive(Clone)]
 pub enum Ask { /// This layer, or the drawing, instead.
     Only(Option<usize>), /// This one too.
     Also(usize), Several(Vec<usize>), /// This one, and it is already being pulled.
@@ -23,8 +25,14 @@ pub enum Ask { /// This layer, or the drawing, instead.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Align { Left, Centre, Right, Top, Middle, Bottom }
 
-struct Drag { hold: Hold, from: Point, screen: Pos2, before: Outline }
+/// Everything a button can do to what is picked. In one list, so that any of it can be tried on first.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Do { Corner, Smooth, Straight, Curved, Between, Clean, Remove, FlipAcross, FlipDown, TurnLeft, TurnRight, Align(Align), SpaceOut(bool), Soft(f64), Bend(Bend) }
 
+#[derive(Clone)]
+struct Drag { hold: Hold, from: Point, screen: Pos2, before: Outline, turned: f64 }
+
+#[derive(Clone)]
 pub struct Editor {
     pub ch: char,
     /// 0 Extra Light, 1 Regular, 2 Black. Only the Regular can gain or lose points.
@@ -36,6 +44,11 @@ pub struct Editor {
     owner: Vec<usize>,
     /// What else the letter is made of, from the bottom up: to see, to line up with, and to pick instead.
     pub rest: Vec<(Option<usize>, Outline, Mode)>,
+    /// What layers in hand cover, where that is more than their points say: lines with a thickness, and grown shapes.
+    pub body: Vec<(usize, Outline)>,
+    /// How far what is in hand was turned and slanted since it was taken, in degrees.
+    pub tilt: [f64; 2],
+    boxed: bool,
     /// Another choice of layers than the one there is, made on the page.
     pub ask: Option<Ask>,
     picked: BTreeSet<At>,
@@ -54,6 +67,12 @@ pub struct Lines {
     /// Whether keys are for the page: not while a window is over it or a path is being drawn.
     pub keys: bool,
     pub snap: bool,
+    /// Pulling a point makes its corner round instead of moving it.
+    pub soften: bool,
+    /// Whole shapes get a box to stretch and turn them by.
+    pub boxes: bool,
+    /// What a button would make of the letter.
+    pub peek: Option<Outline>,
     /// The letter's own space in white.
     pub paper: bool,
     /// How far an arrow goes with Shift.
@@ -61,7 +80,7 @@ pub struct Lines {
 }
 
 impl Editor {
-    pub fn new(ch: char, end: usize, layers: Vec<usize>) -> Editor { Editor { ch, end, layers, outline: vec![], owner: vec![], rest: vec![], ask: None, picked: BTreeSet::new(), drag: None, view: None } }
+    pub fn new(ch: char, end: usize, layers: Vec<usize>) -> Editor { Editor { ch, end, layers, outline: vec![], owner: vec![], rest: vec![], body: vec![], tilt: [0.0; 2], boxed: false, ask: None, picked: BTreeSet::new(), drag: None, view: None } }
     /// The same place on the page, for another layer or weight of the letter.
     pub fn see_as(mut self, other: Option<Editor>) -> Editor { self.view = other.filter(|o| o.ch == self.ch).and_then(|o| o.view); self }
 
@@ -72,23 +91,91 @@ impl Editor {
     pub fn pick_all(&mut self) { self.picked = self.outline.iter().enumerate().flat_map(|(c, o)| (0..o.len()).map(move |i| (c, i))).collect(); }
 
     /// The box around what is picked, or around everything.
-    pub fn frame(&self) -> Option<gutenberg_core::kurbo::Rect> {
+    pub fn frame(&self) -> Option<KRect> {
         let whole = !self.any_picked() || self.outline.iter().enumerate().all(|(c, o)| (0..o.len()).all(|i| self.picked.contains(&(c, i))));
         if whole { return outline::bounds(&self.outline); }
         let mut p = self.picked.iter().map(|&a| self.node(a));
         let first = p.next()?;
-        Some(p.fold(gutenberg_core::kurbo::Rect::from_points(first, first), |r, q| r.union_pt(q)))
+        Some(p.fold(KRect::from_points(first, first), |r, q| r.union_pt(q)))
     }
 
     /// Moves and stretches the same into another box.
-    pub fn set_frame(&mut self, from: gutenberg_core::kurbo::Rect, to: gutenberg_core::kurbo::Rect) {
+    pub fn set_frame(&mut self, from: KRect, to: KRect) {
         let k = |a: f64, b: f64| if a.abs() < 1e-6 { 1.0 } else { b / a };
         let (kx, ky) = (k(from.width(), to.width()), k(from.height(), to.height()));
-        let f = |p: Point| Point::new(to.x0 + (p.x - from.x0) * kx, to.y0 + (p.y - from.y0) * ky);
+        self.change(|p| Point::new(to.x0 + (p.x - from.x0) * kx, to.y0 + (p.y - from.y0) * ky));
+    }
+
+    /// Puts what is picked, or everything when nothing is, somewhere else, handles and all.
+    fn change(&mut self, f: impl Fn(Point) -> Point) {
         let all = !self.any_picked();
         let which: Vec<At> = self.outline.iter().enumerate().flat_map(|(c, o)| (0..o.len()).map(move |i| (c, i))).filter(|a| all || self.picked.contains(a)).collect();
         let old = self.outline.clone();
         for &a in &which { for out in [false, true] { if let Some(h) = handle(&old, a, out) { self.set_handle(a, out, f(h)); } } self.outline[a.0].nodes[a.1].p = f(old[a.0].nodes[a.1].p); }
+    }
+
+    /// Turns or slants, in degrees: about the middle, and from the baseline up.
+    pub fn turn(&mut self, by: f64) { if let Some(b) = self.frame() { let a = gutenberg_core::kurbo::Affine::rotate_about(by.to_radians(), b.center()); self.change(|p| a * p); } }
+    pub fn slant(&mut self, by: f64) { let t = by.to_radians().tan(); self.change(|p| Point::new(p.x + p.y * t, p.y)); }
+
+    /// The box around whole shapes, with none of anything picked in part.
+    fn whole_box(&self) -> Option<KRect> {
+        if !self.boxed || !self.any_picked() || self.end != 1 { return None; }
+        let which: BTreeSet<usize> = self.picked.iter().map(|a| a.0).collect();
+        which.iter().all(|&c| self.is_whole(c)).then(|| outline::bounds(&which.iter().map(|&c| self.outline[c].clone()).collect::<Outline>()))?
+    }
+    /// Where the box is taken hold of, a little outside it, so that points stay in reach.
+    fn grips(&self, to: &impl Fn(Point) -> Pos2) -> Vec<(Hold, Pos2)> {
+        let Some(b) = self.whole_box() else { return vec![] };
+        let r = Rect::from_two_pos(to(Point::new(b.x0, b.y0)), to(Point::new(b.x1, b.y1))).expand(GRIP);
+        let mut all = vec![(Hold::Turn, r.center_top() - vec2(0.0, 20.0))];
+        for x in [-1i8, 0, 1] { for y in [-1i8, 0, 1] { if (x, y) != (0, 0) {
+            // A line has no width to pull at.
+            if (x != 0 && b.width() < 1.0) || (y != 0 && b.height() < 1.0) { continue; }
+            all.push((Hold::Grip(x, y), pos2(r.center().x + x as f32 * r.width() / 2.0, r.center().y - y as f32 * r.height() / 2.0)));
+        } } }
+        all
+    }
+
+    /// The corners a roundness goes to: the picked ones, or all there are.
+    fn sharp(&self) -> Vec<At> {
+        let every = self.outline.iter().enumerate().flat_map(|(c, o)| (0..o.len()).map(move |i| (c, i)));
+        every.filter(|a| (!self.any_picked() || self.picked.contains(a)) && self.can_soften(*a)).collect()
+    }
+    fn can_soften(&self, a: At) -> bool { let o = &self.outline[a.0]; !(o.open && (a.1 == 0 || a.1 + 1 == o.len())) && (o.nodes[a.1].soft > 0.0 || !is_smooth(&self.outline, a)) }
+    pub fn corners(&self) -> usize { self.sharp().len() }
+    pub fn soft(&self) -> f64 { self.sharp().iter().map(|a| self.outline[a.0].nodes[a.1].soft).fold(0.0, f64::max) }
+    pub fn bend(&self) -> Bend { self.sharp().iter().map(|a| self.outline[a.0].nodes[a.1]).find(|n| n.soft > 0.0).map_or(Bend::Round, |n| n.bend) }
+
+    /// Does one of the things a button is for. `top` and `space` are what a single shape lines up with.
+    pub fn act(&mut self, d: Do, top: f64, space: (f64, f64)) -> bool {
+        match d {
+            Do::Corner | Do::Smooth => { for a in self.picked.clone() { if d == Do::Smooth { self.make_smooth(a) } else { self.make_corner(a) } } self.any_picked() }
+            Do::Straight | Do::Curved => self.set_curve(d == Do::Curved),
+            Do::Between => self.add_points(),
+            Do::Clean => self.clean(),
+            Do::Remove => self.remove(),
+            Do::FlipAcross | Do::FlipDown => self.flip(d == Do::FlipAcross),
+            Do::TurnLeft | Do::TurnRight => { self.turn(if d == Do::TurnLeft { 90.0 } else { -90.0 }); true }
+            Do::Align(how) => self.align(how, top, space),
+            Do::SpaceOut(across) => self.space_out(across),
+            Do::Soft(v) => { let bend = self.bend(); let all = self.sharp(); for a in &all { let n = &mut self.outline[a.0].nodes[a.1]; n.soft = v; n.bend = bend; } !all.is_empty() }
+            Do::Bend(bend) => { let all = self.sharp(); let soft = self.soft(); for a in &all { let n = &mut self.outline[a.0].nodes[a.1]; n.bend = bend; if soft <= 0.0 { n.soft = 40.0; } } !all.is_empty() }
+        }
+    }
+
+    /// No points where none are needed, and one wherever a curve turns.
+    fn clean(&mut self) -> bool {
+        let before = self.outline.clone();
+        let mut any = false;
+        for c in 0..self.outline.len() {
+            // Corners would lose their place, and an open line isn't an edge.
+            if self.outline[c].open || self.outline[c].nodes.iter().any(|n| n.soft > 0.0) { continue; }
+            let around = before[c].area() > 0.0;
+            if let Some(new) = outline::tidy(&before[c..=c], 700.0).pop() { self.outline[c] = if (new.area() > 0.0) == around { new } else { new.reversed() }; any |= self.outline[c] != before[c]; }
+        }
+        if any { self.picked.clear(); }
+        any
     }
 
     pub fn any_picked(&self) -> bool { !self.picked.is_empty() }
@@ -199,16 +286,17 @@ impl Editor {
     /// The sides between picked points; with a single point, the one after it.
     fn sides(&self) -> Vec<At> {
         let between: Vec<At> = self.picked.iter().copied().filter(|&a| self.picked.contains(&self.neighbours(a).1)).collect();
-        if between.is_empty() { self.picked.iter().copied().collect() } else { between }
+        let mut all: Vec<At> = if between.is_empty() { self.picked.iter().copied().collect() } else { between };
+        all.retain(|a| a.1 < self.outline[a.0].sides());
+        all
     }
 
-    pub fn toggle_smooth(&mut self) -> bool {
-        let smooth = !self.all_smooth();
-        for a in self.picked.clone() { if smooth { self.make_smooth(a) } else { self.make_corner(a) } }
-        self.any_picked()
-    }
+    fn at_end(&self, a: At) -> bool { self.outline[a.0].open && (a.1 == 0 || a.1 + 1 == self.outline[a.0].len()) }
 
     fn make_smooth(&mut self, a: At) {
+        // The end of a line has nothing to go on into, and what is smooth has no corner.
+        if self.at_end(a) { return; }
+        self.outline[a.0].nodes[a.1].soft = 0.0;
         let (prev, next) = self.neighbours(a);
         let p = self.node(a);
         let (q, r) = (self.node(prev), self.node(next));
@@ -230,6 +318,7 @@ impl Editor {
     }
 
     fn make_corner(&mut self, a: At) {
+        if self.at_end(a) { return; }
         let (prev, next) = self.neighbours(a);
         let p = self.node(a);
         let (q, r) = (self.node(prev), self.node(next));
@@ -237,8 +326,7 @@ impl Editor {
         if let Some(h) = self.handle(a, true) { let l = (h - p).hypot(); self.set_handle(a, true, p + (r - p).normalize() * l.min((r - p).hypot() * 0.5)); }
     }
 
-    pub fn toggle_curve(&mut self) -> bool {
-        let curve = !self.all_curves();
+    fn set_curve(&mut self, curve: bool) -> bool {
         let sides = self.sides();
         for &(c, i) in &sides {
             let e = self.node(self.neighbours((c, i)).1);
@@ -261,10 +349,10 @@ impl Editor {
         let line = self.outline[c].is_line(i);
         let s = self.outline[c].seg(i);
         let nodes = &mut self.outline[c].nodes;
-        if line { nodes.insert(i + 1, outline::Node { p: s.p0.lerp(s.p3, t), out: None }); } else {
+        if line { nodes.insert(i + 1, outline::Node::new(s.p0.lerp(s.p3, t), None)); } else {
             let (a, b) = (s.subsegment(0.0..t), s.subsegment(t..1.0));
             nodes[i].out = Some((a.p1, a.p2));
-            nodes.insert(i + 1, outline::Node { p: b.p0, out: Some((b.p1, b.p2)) });
+            nodes.insert(i + 1, outline::Node::new(b.p0, Some((b.p1, b.p2))));
         }
         (c, i + 1)
     }
@@ -280,7 +368,7 @@ impl Editor {
             for a in picked.iter().rev().filter(|a| a.0 == c && left > 0) { self.remove_point(*a); }
             // Two points hold a shape only with a curve between them.
             let k = &self.outline[c];
-            if left < 2 || (left == 2 && k.is_line(0) && k.is_line(1)) { self.outline.remove(c); self.owner.remove(c); }
+            if left < 2 || (left == 2 && !k.open && k.is_line(0) && k.is_line(1)) { self.outline.remove(c); self.owner.remove(c); }
         }
         any
     }
@@ -288,6 +376,8 @@ impl Editor {
     fn remove_point(&mut self, (c, i): At) {
         let n = self.outline[c].len();
         let prev = (i + n - 1) % n;
+        // An end takes its side with it.
+        if self.at_end((c, i)) { if i > 0 { self.outline[c].nodes[prev].out = None; } self.outline[c].nodes.remove(i); return; }
         let (a, b) = (self.outline[c].seg(prev), self.outline[c].seg(i));
         if !(self.outline[c].is_line(prev) && self.outline[c].is_line(i)) {
             // The two outer handles reach over what the two pieces covered.
@@ -338,10 +428,11 @@ impl Editor {
     /// The canvas. Says whether the outline changed.
     pub fn show(&mut self, ui: &mut Ui, area: Rect, lines: &Lines, advance: (f64, f64)) -> bool {
         let b = brand(ui);
+        self.boxed = lines.boxes;
         let resp = ui.interact(area, egui::Id::unique("points"), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("The points of {}", self.ch)));
         if self.view.is_none() {
-            if let Some(bx) = outline::bounds(&self.outline).into_iter().chain(outline::bounds(&lines.under)).reduce(|a, b| a.union(b)).or(Some(gutenberg_core::kurbo::Rect::new(0.0, 0.0, 560.0, 700.0))) {
+            if let Some(bx) = outline::bounds(&self.outline).into_iter().chain(outline::bounds(&lines.under)).reduce(|a, b| a.union(b)).or(Some(KRect::new(0.0, 0.0, 560.0, 700.0))) {
                 let tall = lines.at.iter().fold(bx, |r, &y| r.union_pt(Point::new(r.x0, y)));
                 let k = (area.width() as f64 * 0.8 / tall.width()).min(area.height() as f64 * 0.82 / tall.height());
                 self.view = Some((tall.center(), k));
@@ -383,6 +474,8 @@ impl Editor {
                 let body = || self.inside(p).filter(|&c| !self.layers.is_empty() || self.is_whole(c)).map(Hold::Body);
                 let hold = near.or_else(body).unwrap_or(if touch { Hold::Page } else { Hold::Frame });
                 match hold {
+                    // A whole shape in hand is every corner of it. Pulling one means that one, and Shift all of them.
+                    Hold::Node(a) if lines.soften && !shift && self.is_whole(a.0) => self.picked = [a].into(),
                     Hold::Node(a) if !self.picked.contains(&a) => { if !shift { self.picked.clear(); } self.picked.insert(a); }
                     Hold::Side(a, _) if !(self.picked.contains(&a) && self.picked.contains(&self.neighbours(a).1)) => {
                         if !shift { self.picked.clear(); }
@@ -393,11 +486,12 @@ impl Editor {
                     Hold::Frame if !shift => self.picked.clear(),
                     _ => {}
                 }
-                self.drag = Some(Drag { hold, from: from_screen(at, area, centre, k), screen: at, before: self.outline.clone() });
+                self.drag = Some(Drag { hold, from: from_screen(at, area, centre, k), screen: at, before: self.outline.clone(), turned: self.tilt[0] });
             }
         }
         let mut guides: Vec<(Point, Point)> = vec![];
         let mut frame = None;
+        let mut said = None;
         if let (Some(d), Some(now)) = (self.drag.take(), ui.input(|i| i.pointer.latest_pos())) {
             let mut delta = from_screen(now, area, centre, k) - d.from;
             match d.hold {
@@ -408,10 +502,57 @@ impl Editor {
                     if !shift { self.picked.clear(); }
                     for (c, o) in self.outline.iter().enumerate() { for (i, n) in o.nodes.iter().enumerate() { if r.contains(to(n.p)) { self.picked.insert((c, i)); } } }
                 }
+                Hold::Node(a) if lines.soften => {
+                    self.outline = d.before.clone();
+                    if self.can_soften(a) {
+                        let v = from_screen(now, area, centre, k).distance(d.before[a.0].nodes[a.1].p);
+                        let v = if v * k < 5.0 { 0.0 } else { v.round() };
+                        self.act(Do::Soft(v), 0.0, (0.0, 0.0));
+                        said = Some(format!("{v:.0}"));
+                        changed = true;
+                    }
+                }
+                Hold::Grip(x, y) => {
+                    self.outline = d.before.clone();
+                    if let Some(f) = self.whole_box() {
+                        let (x, y) = (x as f64, y as f64);
+                        let corner = |b: &KRect| Point::new(if x < 0.0 { b.x0 } else { b.x1 }, if y < 0.0 { b.y0 } else { b.y1 });
+                        let (dd, g) = self.snap(&d.before, corner(&f) + delta, 7.0 / k, lines);
+                        let (dx, dy) = (if x == 0.0 { 0.0 } else { delta.x + dd.x }, if y == 0.0 { 0.0 } else { delta.y + dd.y });
+                        guides = g.into_iter().filter(|(a, b)| (x != 0.0 && a.x == b.x) || (y != 0.0 && a.y == b.y)).collect();
+                        let (mut w, mut h) = ((f.width() + dx * x).max(1.0), (f.height() + dy * y).max(1.0));
+                        if alt { (w, h) = ((f.width() + dx * x * 2.0).max(1.0), (f.height() + dy * y * 2.0).max(1.0)); }
+                        // Shift keeps its proportions.
+                        if shift && f.width() > 1.0 && f.height() > 1.0 { let m = if y == 0.0 { w / f.width() } else if x == 0.0 { h / f.height() } else { (w / f.width()).max(h / f.height()) }; (w, h) = (f.width() * m, f.height() * m); }
+                        if f.width() < 1.0 { w = f.width(); }
+                        if f.height() < 1.0 { h = f.height(); }
+                        let x0 = if alt || x == 0.0 { f.center().x - w / 2.0 } else if x > 0.0 { f.x0 } else { f.x1 - w };
+                        let y0 = if alt || y == 0.0 { f.center().y - h / 2.0 } else if y > 0.0 { f.y0 } else { f.y1 - h };
+                        self.set_frame(f, KRect::new(x0, y0, x0 + w, y0 + h));
+                        said = Some(format!("{w:.0} × {h:.0}"));
+                        changed = true;
+                    }
+                }
+                Hold::Turn => {
+                    self.outline = d.before.clone();
+                    if let Some(f) = self.whole_box() {
+                        let from = |p: Point| { let v = p - f.center(); v.y.atan2(v.x) };
+                        let mut by = (from(from_screen(now, area, centre, k)) - from(d.from)).to_degrees();
+                        by = if shift { (by / 45.0).round() * 45.0 } else { by.round() };
+                        self.turn(by);
+                        let by = (by + 540.0).rem_euclid(360.0) - 180.0;
+                        self.tilt[0] = d.turned + by;
+                        said = Some(format!("{by:.0}°").replace('-', "−"));
+                        changed = true;
+                    }
+                }
                 Hold::Node(a) => {
-                    if shift { if delta.x.abs() > delta.y.abs() { delta.y = 0.0 } else { delta.x = 0.0 } }
+                    let way = shift.then(|| eight(delta));
+                    if let Some(w) = way { delta = w; }
                     let p = d.before[a.0].nodes[a.1].p;
-                    let (dd, g) = self.snap(&d.before, p + delta, 7.0 / k, lines);
+                    let (mut dd, mut g) = self.snap(&d.before, p + delta, 7.0 / k, lines);
+                    // Held to a direction, it stops only at what lies on it.
+                    if let Some(w) = way { if w.x != 0.0 && w.y != 0.0 { dd = KVec::ZERO; g.clear(); } else if w.x == 0.0 { dd.x = 0.0; } else { dd.y = 0.0; } }
                     guides = g;
                     delta += dd;
                     self.outline = d.before.clone();
@@ -420,13 +561,15 @@ impl Editor {
                     changed = true;
                 }
                 Hold::Body(c) => {
-                    if shift { if delta.x.abs() > delta.y.abs() { delta.y = 0.0 } else { delta.x = 0.0 } }
+                    let way = shift.then(|| eight(delta));
+                    if let Some(w) = way { delta = w; }
                     // Its box stops at the font's lines and at points standing still.
                     let bx = outline::bounds(&self.together(c).iter().map(|&c| d.before[c].clone()).collect::<Outline>()).unwrap_or_default();
                     let near = |p: Point| self.snap(&d.before, p + delta, 7.0 / k, lines);
                     let all = [Point::new(bx.x0, bx.y0), Point::new(bx.x1, bx.y1), bx.center()].map(near);
                     let least = |f: fn(&KVec) -> f64| all.iter().map(|a| f(&a.0)).filter(|v| *v != 0.0).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0);
-                    let dd = KVec::new(least(|v| v.x), least(|v| v.y));
+                    let mut dd = KVec::new(least(|v| v.x), least(|v| v.y));
+                    if let Some(w) = way { if w.x != 0.0 && w.y != 0.0 { dd = KVec::ZERO; } else if w.x == 0.0 { dd.x = 0.0; } else { dd.y = 0.0; } }
                     guides = all.into_iter().filter(|a| (dd.x != 0.0 && a.0.x == dd.x) || (dd.y != 0.0 && a.0.y == dd.y)).flat_map(|a| a.1).collect();
                     let p = d.before[c].nodes[0].p;
                     delta = whole(p + delta + dd) - p;
@@ -442,7 +585,7 @@ impl Editor {
                     let mut goal = start + delta;
                     // Level and upright handles are what most curves want.
                     let v = goal - p;
-                    if shift || v.x.abs().min(v.y.abs()) < 4.0 / k { if v.x.abs() > v.y.abs() { goal.y = p.y } else { goal.x = p.x } }
+                    if shift { goal = p + eight(v); } else if v.x.abs().min(v.y.abs()) < 4.0 / k { if v.x.abs() > v.y.abs() { goal.y = p.y } else { goal.x = p.x } }
                     self.pull(&d.before, a, out, whole(goal), alt);
                     changed = true;
                 }
@@ -487,7 +630,7 @@ impl Editor {
             resp.request_focus();
             let hit = self.find(at, reach, &to);
             match hit {
-                Some(Hold::Node(a)) if resp.double_clicked() && self.end == 1 => { self.picked = [a].into(); changed |= self.toggle_smooth(); }
+                Some(Hold::Node(a)) if resp.double_clicked() && self.end == 1 => { self.picked = [a].into(); let d = if self.all_smooth() { Do::Corner } else { Do::Smooth }; changed |= self.act(d, 0.0, (0.0, 0.0)); }
                 Some(Hold::Side(a, t)) if resp.double_clicked() && self.end == 1 => { let n = self.split(a, t); self.picked = [n].into(); changed = true; }
                 Some(Hold::Node(a)) => {
                     if shift { if !self.picked.remove(&a) { self.picked.insert(a); } } else { self.picked = [a].into(); }
@@ -560,23 +703,27 @@ impl Editor {
         let o = to(Point::ZERO) - area.min;
         let page = gutenberg_core::kurbo::Affine::new([k, 0.0, 0.0, -k, o.x as f64, o.y as f64]);
         draw::fill(&p, area, &(page * outline::path(&lines.under)), b.ink.gamma_multiply(0.18));
-        draw::fill(&p, area, &(page * outline::path(&self.outline)), if lines.cuts { b.red.gamma_multiply(0.16) } else { b.ink.gamma_multiply(if lines.under.is_empty() { 0.2 } else { 0.07 }) });
+        let mut covers = outline::softened(&self.outline.iter().zip(self.owner.iter().copied().chain(std::iter::repeat(0))).filter(|c| self.layers.is_empty() || !self.body.iter().any(|b| b.0 == c.1)).map(|c| c.0.clone()).collect::<Outline>());
+        covers.extend(self.body.iter().flat_map(|b| b.1.clone()));
+        draw::fill(&p, area, &(page * outline::path(&covers)), if lines.cuts { b.red.gamma_multiply(0.16) } else { b.ink.gamma_multiply(if lines.under.is_empty() { 0.2 } else { 0.07 }) });
         // The other shapes, quieter; the one a click would take, less so.
         let hot = resp.hover_pos().filter(|h| !touch && self.drag.is_none() && self.find(*h, reach, &to).is_none()).and_then(|h| self.over(from_screen(h, area, centre, k), reach as f64 / k));
         for (l, o, mode) in &self.rest {
             let ink = if matches!(mode, Mode::Add | Mode::Guide) { b.ink } else { b.red };
             let pen = if hot == Some(*l) { Stroke::new(2.0, b.red) } else { Stroke::new(1.0, ink.gamma_multiply(0.5)) };
-            for c in o { for i in 0..c.len() {
-                let s = c.seg(i);
-                if c.is_line(i) { p.line_segment([to(s.p0), to(s.p3)], pen); } else { p.add(egui::epaint::CubicBezierShape::from_points_stroke([to(s.p0), to(s.p1), to(s.p2), to(s.p3)], false, Color32::TRANSPARENT, pen)); }
-            } }
+            sides_of(&p, o, &to, pen);
         }
+        // Where a corner is no longer sharp, or a line has a thickness, the edge itself; the points are then only what it is made from.
+        let bent = self.outline.iter().flat_map(|c| &c.nodes).any(|n| n.soft > 0.0);
+        if bent || !self.body.is_empty() { sides_of(&p, &covers, &to, Stroke::new(1.5, b.ink)); }
         let hover = resp.hover_pos().filter(|_| !touch && self.drag.is_none()).and_then(|h| self.find(h, reach, &to));
         for (c, con) in self.outline.iter().enumerate() {
-            for i in 0..con.len() {
+            // Not the edge, only where it comes from.
+            let faint = bent || self.body.iter().any(|b| self.owner.get(c) == Some(&b.0));
+            for i in 0..con.sides() {
                 let s = con.seg(i);
                 let hot = matches!(hover, Some(Hold::Side(a, _)) if a == (c, i)) || (self.picked.contains(&(c, i)) && self.picked.contains(&(c, (i + 1) % con.len())));
-                let pen = Stroke::new(if hot { 2.5 } else { 1.5 }, b.ink);
+                let pen = Stroke::new(if hot && !faint { 2.5 } else { 1.5 }, if faint { b.ink.gamma_multiply(if hot { 0.5 } else { 0.3 }) } else { b.ink });
                 if con.is_line(i) { p.line_segment([to(s.p0), to(s.p3)], pen); } else {
                     p.add(egui::epaint::CubicBezierShape::from_points_stroke([to(s.p0), to(s.p1), to(s.p2), to(s.p3)], false, Color32::TRANSPARENT, pen));
                 }
@@ -605,6 +752,24 @@ impl Editor {
                 if is_smooth(&self.outline, a) { p.circle(at, r, fill, Stroke::new(1.5, line)); } else { p.rect(Rect::from_center_size(at, Vec2::splat(r * 2.0)), 0.0, fill, Stroke::new(1.5, line), egui::StrokeKind::Middle); }
             }
         }
+        if self.drag.is_none() || matches!(self.drag, Some(Drag { hold: Hold::Grip(..) | Hold::Turn, .. })) {
+            let grips = self.grips(&to);
+            if let (Some(a), Some(z)) = (grips.iter().find(|g| g.0 == Hold::Grip(-1, 1)), grips.iter().find(|g| g.0 == Hold::Grip(1, -1))) { p.rect_stroke(Rect::from_two_pos(a.1, z.1), 0.0, Stroke::new(1.0, b.red.gamma_multiply(0.5)), egui::StrokeKind::Middle); }
+            for (h, at) in grips {
+                let r = if hover == Some(h) { 5.0 } else { 3.5 };
+                if h == Hold::Turn { p.line_segment([at, at + vec2(0.0, 20.0)], Stroke::new(1.0, b.red.gamma_multiply(0.5))); p.circle(at, r + 1.0, b.card, Stroke::new(1.5, b.red)); } else { p.rect(Rect::from_center_size(at, Vec2::splat(r * 2.0)), 1.5, b.card, Stroke::new(1.5, b.red), egui::StrokeKind::Middle); }
+            }
+        }
+        if let Some(o) = &lines.peek {
+            draw::fill(&p, area, &(page * outline::path(o)), b.red.gamma_multiply(0.14));
+            sides_of(&p, o, &to, Stroke::new(2.0, b.red));
+        }
+        if let (Some(words), Some(at)) = (said, ui.input(|i| i.pointer.latest_pos())) {
+            let g = p.layout_no_wrap(words, medium(12.0), b.on_ink);
+            let r = Rect::from_min_size(at + vec2(14.0, 14.0), g.size() + vec2(12.0, 6.0));
+            p.rect_filled(r, crate::theme::ROUND, b.ink);
+            p.galley(r.center() - g.size() / 2.0, g, b.on_ink);
+        }
         if let Some(r) = frame { p.rect(r, 0.0, b.red.gamma_multiply(0.08), Stroke::new(1.0, b.red), egui::StrokeKind::Inside); }
         if let (1, Some(&a)) = (self.picked.len(), self.picked.first()) {
             let n = self.node(a);
@@ -627,7 +792,7 @@ impl Editor {
         self.rest.iter().rev().find(|(l, o, mode)| {
             // None sorts before every layer, as the drawing is under them all.
             if mine.is_some_and(|m| m > *l) { return false; }
-            if *mode == Mode::Guide { return o.iter().any(|c| (0..c.len()).any(|i| c.seg(i).nearest(p, 0.1).distance_sq < reach * reach)); }
+            if *mode == Mode::Guide { return o.iter().any(|c| (0..c.sides()).any(|i| c.seg(i).nearest(p, 0.1).distance_sq < reach * reach)); }
             outline::path(o).winding(p) != 0
         }).map(|l| l.0)
     }
@@ -637,7 +802,9 @@ impl Editor {
     /// The smallest contour around a place.
     fn inside(&self, p: Point) -> Option<usize> {
         use gutenberg_core::kurbo::Shape;
-        (0..self.outline.len()).filter(|&c| self.outline[c].path().winding(p) != 0).min_by(|&a, &b| self.outline[a].area().abs().total_cmp(&self.outline[b].area().abs()))
+        // A line is taken by what it covers.
+        if let Some((l, _)) = self.body.iter().rev().find(|b| outline::path(&b.1).winding(p) != 0) { if let Some(c) = self.owner.iter().position(|o| o == l) { return Some(c); } }
+        (0..self.outline.len()).filter(|&c| !self.outline[c].open && self.outline[c].path().winding(p) != 0).min_by(|&a, &b| self.outline[a].area().abs().total_cmp(&self.outline[b].area().abs()))
     }
 
     fn find(&self, at: Pos2, reach: f32, to: &impl Fn(Point) -> Pos2) -> Option<Hold> {
@@ -647,10 +814,11 @@ impl Editor {
         for (c, o) in self.outline.iter().enumerate() { for (i, n) in o.nodes.iter().enumerate() { offer(to(n.p).distance(at) * 0.9, Hold::Node((c, i))); } }
         for a in self.shown_handles() { for out in [false, true] { if let Some(h) = self.handle(a, out) { offer(to(h).distance(at), Hold::Handle(a, out)); } } }
         if let Some(b) = best { return Some(b.1); }
+        if let Some(g) = self.grips(to).into_iter().find(|g| g.1.distance(at) < reach) { return Some(g.0); }
         let q = |p: Point| { let s = to(p); Point::new(s.x.into(), s.y.into()) };
         let mut near: Option<(f64, Hold)> = None;
         for (c, o) in self.outline.iter().enumerate() {
-            for i in 0..o.len() {
+            for i in 0..o.sides() {
                 let s = o.seg(i);
                 let s = CubicBez::new(q(s.p0), q(s.p1), q(s.p2), q(s.p3));
                 let n = s.nearest(Point::new(at.x.into(), at.y.into()), 0.2);
@@ -677,20 +845,42 @@ impl Editor {
     }
 }
 
+const GRIP: f32 = 14.0;
+
+/// The nearest of eight directions: level, upright, or halfway between.
+pub fn eight(v: KVec) -> KVec {
+    let step = std::f64::consts::FRAC_PI_4;
+    let i = (v.y.atan2(v.x) / step).round() as i32;
+    let u = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0)][i.rem_euclid(8) as usize];
+    let u = KVec::new(u.0, u.1);
+    u * (v.dot(u) / u.hypot2())
+}
+
+fn sides_of(p: &egui::Painter, o: &[outline::Contour], to: &impl Fn(Point) -> Pos2, pen: Stroke) {
+    for c in o { for i in 0..c.sides() {
+        let s = c.seg(i);
+        if c.is_line(i) { p.line_segment([to(s.p0), to(s.p3)], pen); } else { p.add(egui::epaint::CubicBezierShape::from_points_stroke([to(s.p0), to(s.p1), to(s.p2), to(s.p3)], false, Color32::TRANSPARENT, pen)); }
+    } }
+}
+
 fn cursor(ui: &Ui, resp: &Response, hover: Option<Hold>) {
     if resp.hovered() {
-        ui.ctx().set_cursor_icon(match hover { Some(Hold::Side(..)) => egui::CursorIcon::Grab, Some(_) => egui::CursorIcon::Move, None => egui::CursorIcon::Default });
+        ui.ctx().set_cursor_icon(match hover { Some(Hold::Side(..)) => egui::CursorIcon::Grab, Some(Hold::Turn) => egui::CursorIcon::Alias,
+            Some(Hold::Grip(0, _)) => egui::CursorIcon::ResizeVertical, Some(Hold::Grip(_, 0)) => egui::CursorIcon::ResizeHorizontal,
+            Some(Hold::Grip(x, y)) => if x == y { egui::CursorIcon::ResizeNeSw } else { egui::CursorIcon::ResizeNwSe }, Some(_) => egui::CursorIcon::Move, None => egui::CursorIcon::Default });
     }
 }
 
 fn handle(o: &Outline, (c, i): At, out: bool) -> Option<Point> {
     let n = o[c].len();
+    if o[c].open && if out { i + 1 == n } else { i == 0 } { return None; }
     if out { o[c].nodes[i].out.map(|h| h.0) } else { o[c].nodes[(i + n - 1) % n].out.map(|h| h.1) }
 }
 
 fn is_smooth(o: &Outline, (c, i): At) -> bool {
     let n = o[c].len();
     let before = (i + n - 1) % n;
+    if o[c].open && (i == 0 || i + 1 == n) { return false; }
     if o[c].is_line(i) && o[c].is_line(before) { return false; }
     tangent(&o[c].seg(before), true).dot(tangent(&o[c].seg(i), false)) > 0.9985
 }
@@ -736,16 +926,16 @@ mod tests {
         e.pull(&before, (0, 1), true, h + KVec::new(20.0, 15.0), true);
         assert!(!is_smooth(&e.outline, (0, 1)));
         e.picked = [(0, 1)].into();
-        assert!(e.toggle_smooth() && e.all_smooth());
-        assert!(e.toggle_smooth() && !e.all_smooth());
+        let mut go = |d| { assert!(e.act(d, 0.0, (0.0, 0.0))); e.all_smooth() };
+        assert!(go(Do::Smooth) && !go(Do::Corner));
     }
 
     #[test]
     fn sides_turn_into_lines_and_back() {
         let mut e = round();
         e.picked = [(0, 0)].into();
-        assert!(e.toggle_curve() && !e.all_curves());
-        assert!(e.toggle_curve() && e.all_curves());
+        let mut go = |d| { assert!(e.act(d, 0.0, (0.0, 0.0))); e.all_curves() };
+        assert!(!go(Do::Straight) && go(Do::Curved));
     }
 
     #[test]
@@ -785,6 +975,57 @@ mod tests {
         e.load(all.iter().flat_map(|b| outline::from_path(&KRect::new(b.0, b.1, b.2, b.3).to_path(0.1))).collect(), (0..all.len()).collect());
         e
     }
+    #[test]
+    fn corners_turn_round_and_curves_dont() {
+        let mut e = boxes(&[(0.0, 0.0, 100.0, 100.0)]);
+        assert_eq!((e.corners(), e.soft()), (4, 0.0));
+        e.picked = [(0, 1)].into();
+        assert!(e.act(Do::Bend(Bend::Scoop), 0.0, (0.0, 0.0)) && e.act(Do::Soft(25.0), 0.0, (0.0, 0.0)));
+        assert_eq!((e.soft(), e.bend(), e.outline[0].nodes[0].soft), (25.0, Bend::Scoop, 0.0));
+        // Points added and taken away leave the others their corners, and so does turning the shape over.
+        e.picked = [(0, 0)].into();
+        assert!(e.add_points());
+        assert_eq!(e.outline[0].nodes[2].soft, 25.0);
+        e.pick_all();
+        assert!(e.flip(true));
+        assert_eq!(e.outline[0].nodes.iter().filter(|n| n.soft == 25.0).count(), 1);
+        assert_eq!(round().corners(), 0);
+    }
+
+    #[test]
+    fn shift_knows_eight_directions() {
+        assert_eq!(eight(KVec::new(10.0, 1.0)), KVec::new(10.0, 0.0));
+        assert_eq!(eight(KVec::new(-1.0, -9.0)), KVec::new(0.0, -9.0));
+        assert_eq!(eight(KVec::new(10.0, 8.0)), KVec::new(9.0, 9.0));
+        assert_eq!(eight(KVec::new(-10.0, 8.0)), KVec::new(-9.0, 9.0));
+    }
+
+    #[test]
+    fn turned_and_slanted() {
+        let mut e = boxes(&[(0.0, 0.0, 200.0, 100.0)]);
+        e.pick_all();
+        assert!(e.act(Do::TurnLeft, 0.0, (0.0, 0.0)));
+        let b = box_of(&e, 0);
+        assert!((b.0 - 50.0).abs() < 1e-6 && (b.3 - 150.0).abs() < 1e-6, "{b:?}");
+        let mut e = boxes(&[(0.0, 0.0, 200.0, 100.0)]);
+        e.slant(45.0);
+        assert!((box_of(&e, 0).2 - 300.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_line_keeps_its_two_ends() {
+        let mut e = Editor::new('o', 1, vec![0]);
+        e.load(outline::read(&gutenberg_core::kurbo::BezPath::from_svg("M0 0 L0 100 L100 100").unwrap(), true), vec![0]);
+        assert_eq!(e.corners(), 1);
+        e.pick_all();
+        for d in [Do::Smooth, Do::Corner, Do::Curved, Do::Straight, Do::Between, Do::FlipAcross] { assert!(e.act(d, 0.0, (0.0, 0.0))); assert!(e.outline[0].open); }
+        assert_eq!(e.outline[0].len(), 5);
+        e.picked = [(0, 0)].into();
+        assert!(e.remove() && e.outline[0].len() == 4);
+        e.picked = [(0, 0), (0, 1), (0, 2)].into();
+        assert!(e.remove() && e.outline.is_empty());
+    }
+
     fn box_of(e: &Editor, c: usize) -> (f64, f64, f64, f64) { let b = e.outline[c].bounds(); (b.x0, b.y0, b.x1, b.y1) }
 
     #[test]

@@ -65,7 +65,6 @@ pub struct App {
     /// In the kerning tab: the spacing of single letters in place of pairs.
     pub sides: bool,
     pub new_pair: String,
-    /// The layer in hand, from the bottom; none is the drawing itself.
     /// The layers in hand, from the bottom up; none of them means the drawing.
     pub chosen: Vec<usize>,
     pub tool: Tool,
@@ -73,6 +72,19 @@ pub struct App {
     pub begun: Option<(Point, Point)>,
     pub pen: Path,
     pub gauge: Option<(Point, Point)>,
+    /// What the pencil went over so far.
+    pub trace: Vec<Point>,
+    /// The letter as a button would make it, while the pointer is on that button.
+    pub trial: Option<gutenberg_core::outline::Outline>,
+    pub shown_trial: bool,
+    /// What a button did last: with the pointer still on it, that isn't shown again.
+    pub done: Option<crate::edit::Do>,
+    /// How lines are drawn, from the last one that was changed.
+    pub nib: Option<gutenberg_core::Line>,
+    /// What layers with a thickness cover, for as long as they stay the same.
+    pub shapes: std::cell::RefCell<Vec<(gutenberg_core::Layer, gutenberg_core::outline::Outline)>>,
+    /// What was copied last, with everything a picture of it on the clipboard can't say.
+    pub clip: (String, Vec<gutenberg_core::Layer>),
     /// Letters to put a layer on.
     pub put_on: String,
     /// The narrow and the wide family, and what they were made from.
@@ -100,11 +112,12 @@ impl App {
     pub fn with(ctx: &egui::Context, settings: Settings) -> App {
         theme::install(ctx);
         settings.apply(ctx);
+        crate::parts::Shut(settings.shut.clone()).put(ctx);
         let mut sample = Project::default();
         sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
         let guide = Family::build(&sample).expect("the sample has letters");
         let mut app = App {
-            start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None,
+            start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
@@ -249,6 +262,8 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         self.keys(ctx);
+        let shut = crate::parts::Shut::get(ctx).0;
+        if shut != self.settings.shut { self.settings.shut = shut; }
         let (undo, redo) = ctx.input_mut(|i| {
             use egui::{Key, Modifiers};
             let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
@@ -334,6 +349,9 @@ fn whole_file(f: &Picked) -> bool {
 }
 
 pub fn percent(v: f64) -> String { format!("{:.0}%", v * 100.0) }
+/// Puts a part of the panels away. For tests, which have only so much height.
+#[cfg(test)]
+pub fn shut(ctx: &egui::Context, parts: &[&str]) { crate::parts::Shut(parts.iter().map(|p| p.to_string()).collect()).put(ctx); }
 pub fn signed(v: f64) -> String { if v.round() == 0.0 { "0".into() } else { format!("{:+.0}", v).replace('-', "−") } }
 
 pub fn weight_name(w: f64) -> String {

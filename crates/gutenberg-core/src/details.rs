@@ -241,7 +241,7 @@ fn cut(c: &Contour, plan: &[Place], ink: &Ink, m: &Metrics, serifs: &Serifs, tra
     for i in 0..n {
         let piece = |nodes: &mut Vec<Node>, k: usize| {
             let s = c.seg(k).subsegment(from[k]..to[k]);
-            nodes.push(Node { p: begin[k].unwrap_or(s.p0), out: (!c.is_line(k)).then_some((s.p1, s.p2)) });
+            nodes.push(Node::new(begin[k].unwrap_or(s.p0), (!c.is_line(k)).then_some((s.p1, s.p2))));
         };
         if let Some(f) = fill[i].take() {
             let span = plan.iter().find(|p| p.at == i).map_or(1, |p| p.span);
@@ -249,7 +249,7 @@ fn cut(c: &Contour, plan: &[Place], ink: &Ink, m: &Metrics, serifs: &Serifs, tra
             piece(&mut nodes, (i + span - 1) % n);
         } else if !gone[i] { piece(&mut nodes, i); }
     }
-    Contour { nodes }
+    Contour::of(nodes)
 }
 
 /// The way a notch goes: straight in from `v`, or round on an arc.
@@ -364,13 +364,13 @@ fn trap(c: &Contour, h: usize, j: usize, p: &Place, wide: bool, ink: &Ink, m: &M
             let s = deep - r;
             let (e0, e1) = (line.at(s, o0), line.at(s, o1));
             let up = line.dir(s) * (r * 4.0 / 3.0);
-            vec![Node { p: p0, out: join(p0, 0.0, e0, s) }, Node { p: e0, out: Some((e0 + up, e1 + up)) }, Node { p: e1, out: join(e1, s, p1, 0.0) }]
+            vec![Node::new(p0, join(p0, 0.0, e0, s)), Node::new(e0, Some((e0 + up, e1 + up))), Node::new(e1, join(e1, s, p1, 0.0))]
         }
         Tip::Point => {
             // Beside a stem the point stays on the stem's side.
             let (n0, n1) = match beside { Some(true) => (0.0, o1 * 0.2), Some(false) => (o0 * 0.2, 0.0), None => (o0 * 0.16, o1 * 0.16) };
             let (e0, e1) = (line.at(deep, n0), line.at(deep, n1));
-            vec![Node { p: p0, out: join(p0, 0.0, e0, deep) }, Node { p: e0, out: None }, Node { p: e1, out: join(e1, deep, p1, 0.0) }]
+            vec![Node::new(p0, join(p0, 0.0, e0, deep)), Node::new(e0, None), Node::new(e1, join(e1, deep, p1, 0.0))]
         }
         Tip::Square => {
             // One side goes further in than the other when the end is cut at an angle; beside a stem, the stem's side.
@@ -381,7 +381,7 @@ fn trap(c: &Contour, h: usize, j: usize, p: &Place, wide: bool, ink: &Ink, m: &M
             let to = |s: f64| s.clamp(deep * 0.1, room.max(deep));
             let (s0, s1) = (to(deep + more), to(deep - more));
             let (e0, e1) = (line.at(s0, o0), line.at(s1, o1));
-            vec![Node { p: p0, out: join(p0, 0.0, e0, s0) }, Node { p: e0, out: None }, Node { p: e1, out: join(e1, s1, p1, 0.0) }]
+            vec![Node::new(p0, join(p0, 0.0, e0, s0)), Node::new(e0, None), Node::new(e1, join(e1, s1, p1, 0.0))]
         }
     };
     (t0, t1, nodes)
@@ -421,8 +421,8 @@ fn serif(c: &Contour, h: usize, j: usize, after: bool, out: Vec2, share: f64, in
     let t = (start - corner).hypot() / long;
     if after {
         // Edge, tip, up to the stem.
-        (1.0, t, vec![Node { p: end, out: None }, Node { p: tip, out: Some((c2, c1)) }])
+        (1.0, t, vec![Node::new(end, None), Node::new(tip, Some((c2, c1)))])
     } else {
-        (1.0 - t, 0.0, vec![Node { p: start, out: Some((c1, c2)) }, Node { p: tip, out: None }, Node { p: end, out: None }])
+        (1.0 - t, 0.0, vec![Node::new(start, Some((c1, c2))), Node::new(tip, None), Node::new(end, None)])
     }
 }

@@ -4,7 +4,8 @@ use crate::blocks::Blocks;
 use crate::details::{dress, Own, Serifs, Traps, Without};
 use crate::kerning::Kerning;
 use crate::names;
-use crate::outline::{self, Contour, Ink, Outline};
+use crate::outline::{self, Contour, Corners, Ink, Outline};
+use crate::shape::{self, Line};
 use crate::sketch::{Drawing, Drawings};
 use crate::weight::{self, median, weigh, Metrics, Recipe, Trim, HEAVY, SAME, THIN};
 use kurbo::{Affine, BezPath, Point, Vec2};
@@ -53,6 +54,8 @@ pub struct Project {
     pub kerning: Kerning,
     /// Letters whose points were moved here, as SVG paths in font units.
     pub edits: BTreeMap<char, String>,
+    /// Their corners that aren't sharp.
+    pub corners: BTreeMap<char, Corners>,
     /// Points moved at the ends only: how far each went from where the engine put it.
     pub thin_fixes: BTreeMap<char, Fix>,
     pub heavy_fixes: BTreeMap<char, Fix>,
@@ -91,17 +94,44 @@ pub fn clean_weights(w: &[u16]) -> Vec<u16> {
     if all.is_empty() { vec![400] } else { all }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Mode { Add, Cut, Cross, /// What is in one or the other, and not in both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode { #[default] Add, Cut, Cross, /// What is in one or the other, and not in both.
     Except, /// Only to look at: a guide to draw by.
     Guide }
 
 /// One shape of a letter, in font units, over the Regular.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Layer { pub name: String, pub path: String, pub mode: Mode, pub on: bool }
+#[serde(default)]
+pub struct Layer {
+    pub name: String,
+    /// The points as drawn. What is done to them is kept beside them, so it can always be done otherwise.
+    pub path: String,
+    pub mode: Mode,
+    pub on: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub corners: Corners,
+    /// A thickness for the path, which is then the middle of a stroke and not the edge of a shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<Line>,
+    /// Larger all around by this much, or smaller.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub grow: f64,
+}
+fn is_zero(v: &f64) -> bool { *v == 0.0 }
+
+impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], line: None, grow: 0.0 } } }
 
 impl Layer {
-    pub fn outline(&self) -> Outline { BezPath::from_svg(&self.path).map(|p| outline::from_path(&p)).unwrap_or_default() }
+    pub fn new(name: impl Into<String>, o: &[Contour], mode: Mode) -> Layer { let mut l = Layer { name: name.into(), mode, ..Layer::default() }; l.set(o); l }
+    /// Its points, with the corners each has.
+    pub fn outline(&self) -> Outline {
+        let mut o = BezPath::from_svg(&self.path).map(|p| outline::read(&p, self.line.is_some())).unwrap_or_default();
+        outline::set_corners(&mut o, &self.corners);
+        o
+    }
+    pub fn set(&mut self, o: &[Contour]) { self.path = outline::path(o).to_svg(); self.corners = outline::corners(o); }
+    /// What it covers, with everything done to it.
+    pub fn shape(&self) -> Outline { shape::finish(&self.outline(), self.line.as_ref(), self.grow) }
 }
 
 /// For every node of every contour: the point, the handle after it, the handle before the next.
@@ -118,12 +148,10 @@ pub fn fix_between(from: &[Contour], to: &[Contour]) -> Fix {
 /// Nothing happens when the letter has other points by now.
 fn apply(o: Outline, fix: Option<&Fix>) -> Outline {
     let Some(fix) = fix.filter(|f| f.len() == o.len() && f.iter().zip(&o).all(|(f, c)| f.len() == c.len())) else { return o };
-    o.iter().zip(fix).map(|(c, f)| Contour {
-        nodes: c.nodes.iter().zip(f).map(|(n, d)| outline::Node {
-            p: n.p + Vec2::new(d[0], d[1]),
-            out: n.out.map(|(a, b)| (a + Vec2::new(d[2], d[3]), b + Vec2::new(d[4], d[5]))),
-        }).collect(),
-    }).collect()
+    o.iter().zip(fix).map(|(c, f)| Contour::of(c.nodes.iter().zip(f).map(|(n, d)| outline::Node::new(
+        n.p + Vec2::new(d[0], d[1]),
+        n.out.map(|(a, b)| (a + Vec2::new(d[2], d[3]), b + Vec2::new(d[4], d[5]))),
+    )).collect())).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -135,7 +163,7 @@ impl Default for Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
             thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
-            layers: BTreeMap::new(), bare: BTreeSet::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            layers: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(),
         }
     }
@@ -166,10 +194,23 @@ impl Project {
 
     /// Back to the drawing. Says whether there was anything to forget.
     pub fn forget_points(&mut self, c: char) -> bool {
+        self.corners.remove(&c);
         let edited = self.edits.remove(&c).is_some();
         let (a, b) = (self.thin_fixes.remove(&c).is_some(), self.heavy_fixes.remove(&c).is_some());
         edited || a || b
     }
+    /// The points of a letter moved here, with their corners.
+    pub fn drawing(&self, c: char) -> Option<Outline> {
+        let mut o = outline::from_path(&BezPath::from_svg(self.edits.get(&c)?).ok()?);
+        if let Some(k) = self.corners.get(&c) { outline::set_corners(&mut o, k); }
+        Some(o)
+    }
+    pub fn draw(&mut self, c: char, o: &[Contour]) {
+        self.edits.insert(c, outline::path(o).to_svg());
+        let k = outline::corners(o);
+        if k.is_empty() { self.corners.remove(&c); } else { self.corners.insert(c, k); }
+    }
+
     /// Takes a letter's drawing away for good. One made from numbers can only be put away.
     pub fn drop_drawing(&mut self, c: char) {
         self.letters.remove(&c);
@@ -188,7 +229,7 @@ impl Project {
             let n = if hole { &mut holes } else { &mut shapes };
             *n += 1;
             let name = if hole { "Hole" } else { "Shape" };
-            Layer { name: if *n == 1 { name.into() } else { format!("{name} {n}") }, path: if hole { k.reversed().path() } else { k.path() }.to_svg(), mode: if hole { Mode::Cut } else { Mode::Add }, on: true }
+            Layer::new(if *n == 1 { name.into() } else { format!("{name} {n}") }, &[if hole { k.reversed() } else { k.clone() }], if hole { Mode::Cut } else { Mode::Add })
         }).collect();
         self.layers.entry(c).or_default().splice(0..0, new);
         self.bare.insert(c);
@@ -203,7 +244,7 @@ impl Project {
         layers.retain(|l| !l.on || l.mode == Mode::Guide);
         if layers.is_empty() { self.layers.remove(&c); }
         self.bare.remove(&c);
-        self.edits.insert(c, outline::path(&o).to_svg());
+        self.draw(c, &o);
     }
 
     /// Nothing drawn and nothing to make letters from: only what was decided about the family.
@@ -237,12 +278,10 @@ impl Glyph {
         let mix = |a: Point, b: Point| a.lerp(b, f);
         Shape {
             advance: base.advance + (other.advance - base.advance) * f,
-            outline: base.outline.iter().zip(&other.outline).map(|(a, b)| Contour {
-                nodes: a.nodes.iter().zip(&b.nodes).map(|(a, b)| outline::Node {
-                    p: mix(a.p, b.p),
-                    out: a.out.zip(b.out).map(|((a1, a2), (b1, b2))| (mix(a1, b1), mix(a2, b2))),
-                }).collect(),
-            }).collect(),
+            outline: base.outline.iter().zip(&other.outline).map(|(a, b)| Contour::of(a.nodes.iter().zip(&b.nodes).map(|(a, b)| outline::Node::new(
+                mix(a.p, b.p),
+                a.out.zip(b.out).map(|((a1, a2), (b1, b2))| (mix(a1, b1), mix(a2, b2))),
+            )).collect())).collect(),
         }
     }
 }
@@ -251,7 +290,14 @@ impl Glyph {
 pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, pub kerning: Kerning, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
     pub drawn: BTreeMap<char, Outline>,
     /// The weights to make fonts of, by number.
-    pub weights: Vec<u16>, pub wanted: Wanted }
+    pub weights: Vec<u16>, pub wanted: Wanted, work: Work }
+
+/// What was found out on the way to a family, for the next one, which is mostly the same: while a point is
+/// pulled there is a new family in every frame.
+#[derive(Clone, Debug)]
+struct Work { /// The drawings, lined up, and what there was to say about them.
+    lined: (BTreeMap<char, Outline>, Vec<String>), /// Letters with layers, put together.
+    stacked: BTreeMap<char, (Outline, Vec<String>)>, spacer: Spacer }
 
 const FLAT_FEET: &str = "AFHIKLMNPRTXYhiklmnrxfv147EBDZz";
 const FLAT_CAPS: &str = "HEFIKLTZXNMDBPR";
@@ -262,11 +308,13 @@ impl Family {
 
     /// The same, taking letters over from an earlier family wherever nothing about them changed.
     pub fn rebuild(project: &Project, before: Option<(&Project, &Family)>) -> Option<Family> {
-        let mut notes = vec![];
-        let mut regular = line_up(project, &mut notes).unwrap_or_default();
-        for (c, path) in &project.edits {
-            let Ok(p) = BezPath::from_svg(path) else { continue };
-            let o = outline::tidy(&outline::from_path(&p), CAP);
+        let same_drawings = before.filter(|(p, _)| p.letters == project.letters);
+        let lined = same_drawings.map_or_else(|| { let mut n = vec![]; (line_up(project, &mut n).unwrap_or_default(), n) }, |(_, f)| f.work.lined.clone());
+        let (mut regular, mut notes) = lined.clone();
+        for c in project.edits.keys() {
+            if let Some(o) = same_drawings.filter(|(p, _)| p.edits.get(c) == project.edits.get(c) && p.corners.get(c) == project.corners.get(c)).and_then(|(_, f)| f.drawn.get(c)) { regular.insert(*c, o.clone()); continue; }
+            let Some(o) = project.drawing(*c) else { continue };
+            let o = outline::tidy(&outline::softened(&o), CAP);
             if !o.is_empty() { regular.insert(*c, o); }
         }
         // Letters from numbers fill the places where nothing was drawn, and bring their own weights.
@@ -279,10 +327,14 @@ impl Family {
         }
         let drawn = regular.clone();
         for c in &project.bare { regular.remove(c); own.remove(c); }
+        let mut stacked = BTreeMap::new();
         for (c, layers) in &project.layers {
             let start = regular.remove(c).unwrap_or_default();
-            let o = stack(start, layers, &mut notes);
-            if !o.is_empty() { regular.insert(*c, o); }
+            let kept = before.filter(|(p, f)| p.layers.get(c) == Some(layers) && p.bare.contains(c) == project.bare.contains(c) && f.drawn.get(c) == drawn.get(c)).and_then(|(_, f)| f.work.stacked.get(c).cloned());
+            let (o, said) = kept.unwrap_or_else(|| { let mut n = vec![]; (stack(start, layers, &mut n), n) });
+            notes.extend(said.iter().cloned());
+            if !o.is_empty() { regular.insert(*c, o.clone()); }
+            stacked.insert(*c, (o, said));
         }
         if regular.is_empty() { return None; }
         let mut metrics = measure(&regular);
@@ -307,12 +359,16 @@ impl Family {
         for (&ch, o) in &regular {
             let kept = before.and_then(|(p, f)| {
                 let q = project;
-                let same = p.bare.contains(&ch) == q.bare.contains(&ch) && p.edits.get(&ch) == q.edits.get(&ch) && p.layers.get(&ch) == q.layers.get(&ch) && p.thin_trims.get(&ch) == q.thin_trims.get(&ch) && p.heavy_trims.get(&ch) == q.heavy_trims.get(&ch)
+                let same = p.bare.contains(&ch) == q.bare.contains(&ch) && p.edits.get(&ch) == q.edits.get(&ch) && p.corners.get(&ch) == q.corners.get(&ch) && p.layers.get(&ch) == q.layers.get(&ch) && p.thin_trims.get(&ch) == q.thin_trims.get(&ch) && p.heavy_trims.get(&ch) == q.heavy_trims.get(&ch)
                     && p.thin_fixes.get(&ch) == q.thin_fixes.get(&ch) && p.heavy_fixes.get(&ch) == q.heavy_fixes.get(&ch);
                 // Letters with a note are built again, so that the note is too.
                 let quiet = !q.thin_fixes.contains_key(&ch) && !q.heavy_fixes.contains_key(&ch);
                 f.glyphs.get(&ch).filter(|g| same && quiet && !g.built)
             });
+            if let (Some(g), Some((p, f))) = (kept, before) {
+                // Not even its details or its room changed.
+                if f.work.spacer == spacer && p.spacing == project.spacing && p.sides.get(&ch) == project.sides.get(&ch) && p.serifs_of(ch) == project.serifs_of(ch) && p.traps_of(ch) == project.traps_of(ch) { own.remove(&ch); glyphs.insert(ch, g.clone()); continue; }
+            }
             let plain = match (kept, own.remove(&ch)) {
                 (Some(g), _) => g.plain.clone(),
                 (None, Some(all)) => all,
@@ -359,7 +415,7 @@ impl Family {
             ch: ' ', built: true, shift: [0.0; 3], plain: Default::default(), masters: (if project.mono.is_some() { [gap; 3] } else { [gap * 1.02, gap, gap * 0.96] }).map(|advance| Shape { outline: vec![], advance: advance * project.spacing }),
         });
         accents(&mut glyphs, &metrics);
-        Some(Family { metrics, glyphs, kerning: project.kerning.clone(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted })
+        Some(Family { metrics, glyphs, kerning: project.kerning.clone(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } })
     }
 
     pub fn kern(&self, l: char, r: char, weight: f64) -> f64 { self.kerning.at(l, r, weight) }
@@ -404,11 +460,11 @@ pub fn merge(shapes: &[Outline], mode: Mode) -> Outline {
 }
 
 /// A letter's shapes, one over the other.
-fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline {
+pub fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline {
     let mut now = outline::path(&start);
     let mut any = false;
     for l in layers.iter().filter(|l| l.on && l.mode != Mode::Guide) {
-        let p = outline::path(&outline::tidy(&l.outline(), CAP));
+        let p = outline::path(&outline::tidy(&l.shape(), CAP));
         if p.elements().is_empty() { continue; }
         now = if now.elements().is_empty() { if matches!(l.mode, Mode::Add | Mode::Except) { p } else { now } } else { crate::sketch::combine(&now, &p, number(l.mode), notes) };
         any = true;
@@ -515,6 +571,7 @@ fn measure(g: &BTreeMap<char, Outline>) -> Metrics {
 
 /// Spacing by eye, in numbers: a straight side gets a share of the room inside n (or H), and a side
 /// that leaves white beside it, like o or T, gives part of that white back.
+#[derive(Clone, Debug, PartialEq)]
 struct Spacer { counter: f64, capital: f64, x: f64, cap: f64 }
 
 impl Spacer {

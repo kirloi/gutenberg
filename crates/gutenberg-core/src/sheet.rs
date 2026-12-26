@@ -10,7 +10,7 @@ use hayro_interpret::{
     interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, FillRule, Image, ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask, TransformExt,
 };
 use kurbo::{Affine, BezPath, Rect, Shape};
-use linesweeper::{binary_op, BinaryOp};
+
 use usvg::tiny_skia_path::PathSegment;
 
 pub fn read_svg(bytes: &[u8]) -> Result<Drawings, String> {
@@ -71,10 +71,7 @@ fn solid(path: BezPath, by_direction: bool) -> BezPath {
     let meets = |a: &Contour, b: &Contour| { let i = a.bounds().intersect(b.bounds()); i.width() > 0.0 && i.height() > 0.0 };
     let same = (0..o.len()).any(|i| (0..i).any(|j| (o[i].area() > 0.0) == (o[j].area() > 0.0) && meets(&o[i], &o[j])));
     if !same { return path; }
-    match binary_op(&path, &BezPath::new(), linesweeper::FillRule::NonZero, BinaryOp::Union) {
-        Ok(c) => c.contours().fold(BezPath::new(), |mut s, c| { s.extend(c.path.elements().iter().copied()); s }),
-        Err(_) => path,
-    }
+    crate::sketch::whole(&path)
 }
 
 pub fn read_pdf(bytes: Vec<u8>) -> Result<Drawings, String> {

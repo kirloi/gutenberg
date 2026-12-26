@@ -33,13 +33,17 @@ pub struct Settings {
     pub ghosts: bool,
     /// How far an arrow key moves with Shift.
     pub leap: f64,
+    // The panels beside the page while drawing, and the parts of them that are folded away.
+    pub left: bool,
+    pub right: bool,
+    pub shut: std::collections::BTreeSet<String>,
     /// Files opened lately, the last one first. Not in a browser, which doesn't say where they are.
     pub recent: Vec<std::path::PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { look: Look::System, size: 1.0, start: true, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, names: true, paper: true, ghosts: true, leap: 10.0, recent: vec![] }
+        Settings { look: Look::System, size: 1.0, start: true, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
     }
 }
 
@@ -66,10 +70,11 @@ pub enum Pane { General, Families, Drawing, Keys }
 pub enum Over { Settings(Pane), Family }
 
 /// Every key there is, in the order they are looked for.
-const KEYS: [(&str, &[(&str, &str)]); 4] = [
+const KEYS: [(&str, &[(&str, &str)]); 5] = [
     ("Files", &[("New family", "Ctrl N"), ("Open", "Ctrl O"), ("Save the project", "Ctrl S"), ("Export", "Ctrl E"), ("Settings", "Ctrl ,"), ("Undo, redo", "Ctrl Z, Ctrl Shift Z")]),
-    ("Tools", &[("Select", "V"), ("Hand", "H, or hold Space"), ("Pen", "P"), ("Box", "R"), ("Oval", "O"), ("Triangle", "T"), ("Pill", "L"), ("Measure", "M"), ("See the whole letter", "F")]),
-    ("Points", &[("Move by 1, or further", "Arrows, Shift"), ("Keep a move straight", "Shift"), ("Break a smooth point", "Alt"), ("Pick everything, then every layer", "Ctrl A"), ("One more shape", "Shift click"), ("Remove points or whole shapes", "Delete, Backspace"), ("Let go", "Esc")]),
+    ("Tools", &[("Select", "V"), ("Round corners", "C"), ("Hand", "H"), ("Pen", "P"), ("Line", "N"), ("Pencil", "B"), ("Box, oval, triangle, pill", "R, O, T, L"), ("Star, ring, arch", "S, G, A"), ("Knife", "K"), ("Measure", "M")]),
+    ("The page", &[("The letter alone, as printed", "Hold Space"), ("See the whole letter", "F"), ("Only the page, or the panels too", "\\"), ("Copy, cut, paste, twice", "Ctrl C, X, V, D")]),
+    ("Points", &[("Move by 1, or further", "Arrows, Shift"), ("Level, upright or halfway", "Shift"), ("Break a smooth point", "Alt"), ("Pick everything, then every layer", "Ctrl A"), ("One more shape", "Shift click"), ("Remove points or whole shapes", "Delete, Backspace"), ("Let go", "Esc")]),
     ("Kerning", &[("From gap to gap", "← →"), ("Through the weights", "↑ ↓"), ("Kern by 10", "Alt ← →"), ("Kern by 1", "Alt Shift ← →")]),
 ];
 

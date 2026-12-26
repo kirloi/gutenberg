@@ -13,11 +13,17 @@ cargo run --release --example gutenberg -p gutenberg-core -- drawing.sketch fold
 web/build.sh   # dist/web
 ```
 
+## Releases
+
+Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems; `release.yml` then takes those same apps and makes the release, with what the tag says as its notes. Nothing is compiled a second time.
+
 ## The window
 
-`window.rs` lays it out: files, pages and settings along the top; what the page is made of on the left, the page in the middle, the inspector on the right, with the weight ruler under the page when the family has more than one weight. On a phone they are stacked. `tabs.rs` has what each page shows, `layers.rs` one letter, its layers and the style of the font. The ruler sets the weight for everything: what is shown, and which weight a change belongs to.
+`window.rs` lays it out: files, pages and settings along the top; what the page is made of on the left, the page in the middle, the inspector on the right, with the weight ruler under the page when the family has more than one weight. While drawing, the tools are in a row over the page and both sides can be put away. On a phone they are stacked. `tabs.rs` has what each page shows, `layers.rs` one letter and its layers, `inspect.rs` the inspector and the style of the font. The ruler sets the weight for everything: what is shown, and which weight a change belongs to.
 
 `start.rs` is the start window and the three steps of a new family. `settings.rs` has the settings and the family's own window. Settings are kept by eframe, in the user's app data or the browser's storage, never in a project. `tools.rs` has the tools of the page and their keys.
+
+Every button that changes points is a `Do` in `edit.rs`. With the pointer on one, it is done to a copy of the editor and the page shows the result in red (`App.trial`), so a new button has its preview for free. Parts of the panels fold (`parts::fold`), and which are shut is kept with the settings.
 
 `shots.rs` goes through the app without opening a window. It can also take the pictures of every page, the README's among them:
 
@@ -25,15 +31,30 @@ web/build.sh   # dist/web
 GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app pictures -- --ignored
 ```
 
+and say how long a frame takes while something is pulled:
+
+```sh
+cargo test --release -p gutenberg-app speed -- --ignored --nocapture
+```
+
 ## From drawing to family
 
 `family.rs`, in this order: the drawings lined up; points moved by hand; letters from numbers (`blocks.rs`) where nothing is drawn; layers, on the drawing or, for letters in `bare`, on nothing; width and bars; the two outer weights; points moved in those; serifs and ink traps (`details.rs`); spacing. Everything after the drawing is a setting in the project file, so nothing is baked in until someone makes several layers one shape, or a letter one drawing. Extra Light, Regular and Black always have the same points, and the weights between are interpolation.
+
+A pull makes a new family in every frame. `rebuild` takes over whatever nothing changed about (`Work`), down to whole letters. The test `nothing_kept_is_out_of_date` compares it with a family made from nothing after each kind of change, so a new setting that shapes letters belongs in that test.
 
 ## Layers
 
 - A letter's layers are combined from the bottom up, each with what is under it (`Mode`), by the same code that reads combined shapes from Sketch. The result is what gets its weights.
 - `edit.rs` holds what is in hand: the drawing, or any number of layers, with which contour is from which. The rest of the letter is there to see, to stop at and to pick. A click on the page only asks for another choice of layers (`Ask`); `layers.rs` makes it.
 - A shape goes when too few points are left to hold it, a layer with its last shape, and a drawing with its last contour.
+
+## Corners, lines and growing
+
+- A layer keeps the points as drawn. Beside them are its `corners` (contour, point, size, kind), a `line` and `grow`. `Layer::shape` puts them on, before the layer meets the others. Files without them open as before.
+- A corner is cut by length along both sides, so it follows curves. Two corners on one side share it when they are too large for it (`outline::softened`).
+- A line is stroked by kurbo and joined by its winding, so it has no holes where it crosses itself. A broad pen is a round one seen from the side: the path is turned and stretched, stroked, and put back.
+- The pencil fits as few curves as stay near the hand, after Schneider (1990), with a corner where it turns sharply. The knife crosses the shape with each half of the plane.
 
 ## Weights
 

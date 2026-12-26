@@ -18,7 +18,11 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **Lined up.** Align points and shapes with each other, or one shape with the letter and its lines, and give three or more the same room between them.
 - **Blocks.** Start a square, monospaced font from a few numbers, from thin lines to solid blocks with slits.
 - **Spaced for you.** By the white at the sides of each letter, with room to correct it.
-- **Tools for letters.** Select, hand, pen, box, oval, triangle, pill, and a measure that gives every stem and gap it crosses.
+- **Corners that stay corners.** Pull a corner to round it, bevel it, scoop it out or notch it. It follows the curves beside it, and can be changed or taken back at any time.
+- **Lines with a thickness.** Draw the middle of a stroke with the line, the pen or by hand, then set how thick it is, how it ends and turns, and how thin a broad pen makes it one way. Any layer can grow or shrink all around.
+- **Tools for letters.** Pen, line, pencil, box, oval, triangle, pill, star, ring, arch, a knife that makes two of one, and a measure that gives every stem and gap it crosses. Shift keeps to 45° and 90°. A box around each shape stretches and turns it.
+- **See it first.** Hold the pointer on a button and the page shows what it would do. Hold Space and the letter is alone, black on white, or white on black in the dark.
+- **To and from other apps.** Copy a shape as SVG, and paste SVG code copied in another app.
 - **Points and curves by hand.** Pull a point, a handle, the curve itself or a whole side. Smooth stays smooth, and everything snaps to the font’s lines. Black and Extra Light can be touched up on their own.
 - **Kern by writing.** Write anything and pull the gaps, or work through the list of pairs. á and ã follow a, unless you say otherwise.
 - **Kern once, check eight times.** Set a pair in Regular and the other weights follow, a little less in Extra Light and more in Black. See all eight under each other, and set by hand the ones your eye disagrees with.
@@ -33,11 +37,13 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 
 ## Not there yet
 
-Kerning suggestions, italics, scripts, pictures to trace, width as an axis of the variable font, and a Mac app of its own. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
+Kerning suggestions, strokes that change thickness along the way, parts shared between letters, italics, scripts, pictures to trace, width as an axis of the variable font, and a Mac app of its own. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
 
 ## Run it
 
-Needs [Rust](https://rustup.rs) 1.95 or later. On Windows, Linux or a Mac:
+Take the one for your system from [Releases](https://github.com/kirloi/gutenberg/releases/latest): Windows, Linux, or a Mac with Apple silicon. The apps aren’t signed yet, so Windows and macOS warn you the first time.
+
+To build it yourself you need [Rust](https://rustup.rs) 1.95 or later. On Windows, Linux or a Mac:
 
 ```sh
 cargo run --release

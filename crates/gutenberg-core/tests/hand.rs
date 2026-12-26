@@ -166,3 +166,56 @@ fn a_line_in_one_path_of_a_pdf_comes_apart_into_letters() {
     assert!(sheet::read_pdf(b"%PDF-nothing".to_vec()).is_err());
     assert!(sheet::read_svg(b"nothing").is_err());
 }
+
+/// What is kept from one family to the next is never out of date: one change after another, each of another
+/// kind, and every time the same as if it had been made from nothing.
+#[test]
+fn nothing_kept_is_out_of_date() {
+    use gutenberg_core::{blocks::Blocks, kurbo::BezPath, outline::Bend, Layer, Line, Mode, Side, Trim};
+    let layer = |d: &str, mode: Mode| Layer::new("Box", &outline::from_path(&BezPath::from_svg(d).unwrap()), mode);
+    let bar = "M100 200 H700 V300 H100 Z";
+    let steps: Vec<Box<dyn Fn(&mut Project)>> = vec![
+        Box::new(|p| { let d = p.letters[&'l'].path.clone(); p.edits.insert('l', d); }),
+        Box::new(|p| { p.corners.insert('l', vec![(0, 0, 20.0, Bend::Round)]); }),
+        Box::new(|p| { p.corners.insert('l', vec![(0, 0, 20.0, Bend::Notch)]); }),
+        Box::new(|p| { p.layers.insert('o', vec![layer(bar, Mode::Cut)]); }),
+        Box::new(|p| { p.layers.get_mut(&'o').unwrap()[0].grow = 14.0; }),
+        Box::new(|p| { p.layers.get_mut(&'o').unwrap()[0].line = Some(Line { width: 30.0, ..Line::default() }); }),
+        Box::new(|p| { p.layers.get_mut(&'o').unwrap()[0].on = false; }),
+        Box::new(|p| { p.layers.get_mut(&'o').unwrap()[0].on = true; }),
+        // The drawing under a layer that stays as it was.
+        Box::new(|p| { let d = p.letters[&'e'].path.clone(); p.edits.insert('o', d); }),
+        Box::new(|p| { p.bare.insert('o'); p.layers.get_mut(&'o').unwrap()[0].mode = Mode::Add; }),
+        Box::new(|p| { p.bare.remove(&'o'); }),
+        Box::new(|p| { p.serifs.on = true; }),
+        Box::new(|p| { p.traps.on = true; }),
+        Box::new(|p| { p.without.insert('n', gutenberg_core::Without { serifs: true, traps: false }); }),
+        Box::new(|p| { p.sides.insert('n', Side { left: 9.0, right: -4.0 }); }),
+        Box::new(|p| { p.spacing = 1.2; }),
+        Box::new(|p| { p.heavy_trims.insert('g', Trim { stroke: 0.8, width: 1.0 }); }),
+        Box::new(|p| { p.width = 0.8; }),
+        Box::new(|p| { p.width = 1.0; }),
+        Box::new(|p| { p.mono = Some(600.0); }),
+        Box::new(|p| { p.mono = None; }),
+        // The letters that say how much room all the others get.
+        Box::new(|p| { let d = p.letters[&'o'].path.clone(); p.edits.insert('n', d); }),
+        Box::new(|p| { p.edits.clear(); p.corners.clear(); }),
+        Box::new(|p| { p.blocks = Some(Blocks::default()); p.letters.remove(&'k'); }),
+        Box::new(|p| { p.layers.insert('k', vec![layer(bar, Mode::Add)]); }),
+        Box::new(|p| { p.blocks = None; }),
+        Box::new(|p| { p.layers.clear(); }),
+    ];
+    let mut p = sample();
+    let mut f = Family::build(&p).unwrap();
+    for (i, step) in steps.iter().enumerate() {
+        let old = p.clone();
+        step(&mut p);
+        assert!(p != old, "step {i} changes nothing");
+        f = Family::rebuild(&p, Some((&old, &f))).unwrap();
+        let slow = Family::build(&p).unwrap();
+        assert_eq!(f.notes, slow.notes, "step {i}");
+        assert!(f.drawn == slow.drawn, "step {i}");
+        assert!(f.glyphs.keys().eq(slow.glyphs.keys()), "step {i}");
+        for (c, g) in &slow.glyphs { for k in 0..3 { let (a, b) = (&g.masters[k], &f.glyphs[c].masters[k]); assert!(a.outline == b.outline && a.advance == b.advance && g.shift == f.glyphs[c].shift, "step {i}: {c}"); } }
+    }
+}

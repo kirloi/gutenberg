@@ -337,7 +337,7 @@ impl Blocks {
             let turn = u.cross(v);
                         let chopped = chop.iter().any(|c| c.distance(p) < 0.01);
             let style = if chopped { Corner::Cut } else if turn > 1e-6 { self.corner } else { Corner::Square };
-            if style == Corner::Square || (!chopped && self.radius < 1.0) { nodes.push(Node { p, out: None }); continue; }
+            if style == Corner::Square || (!chopped && self.radius < 1.0) { nodes.push(Node::new(p, None)); continue; }
             // Sharp points lose less.
             let sharp = if chopped { 1.0 } else { (1.0 + u.dot(v) / (lu * lv).max(1e-9)).clamp(0.25, 1.0) };
             let want = sharp * if chopped { (s.stem() * 0.62 + 40.0).max(self.radius * (self.corner == Corner::Cut) as i32 as f64) } else { self.radius };
@@ -345,10 +345,10 @@ impl Blocks {
             let (u, v): (Vec2, Vec2) = (u / lu.max(1e-9), v / lv.max(1e-9));
             let (q, t) = (p - u * r, p + v * r);
             let round = style == Corner::Round;
-            nodes.push(Node { p: q, out: round.then(|| (q + u * (r * 0.5523), t - v * (r * 0.5523))) });
-            nodes.push(Node { p: t, out: None });
+            nodes.push(Node::new(q, round.then(|| (q + u * (r * 0.5523), t - v * (r * 0.5523)))));
+            nodes.push(Node::new(t, None));
         }
-        Contour { nodes }
+        Contour::of(nodes)
     }
 }
 

@@ -322,7 +322,7 @@ pub fn weigh(ch: char, glyph: &[Contour], m: &Metrics, r: &Recipe, trim: Trim) -
         if was > b.y0 + 2.0 && was < b.y1 - 2.0 { y.clamp(b.y0 + keep(was - b.y0), b.y1 - keep(b.y1 - was)) } else { y }
     };
     let mut out: Outline = glyph.iter().enumerate().map(|(ci, c)| {
-        let mut nodes: Vec<Node> = c.nodes.iter().enumerate().map(|(i, node)| { let k = id(ci, i) * 2; let p = node.p + Vec2::new(moves[k], moves[k + 1]); Node { p: Point::new(p.x, inside(node.p.y, p.y)), out: None } }).collect();
+        let mut nodes: Vec<Node> = c.nodes.iter().enumerate().map(|(i, node)| { let k = id(ci, i) * 2; let p = node.p + Vec2::new(moves[k], moves[k + 1]); Node::new(Point::new(p.x, inside(node.p.y, p.y)), None) }).collect();
         // The direction through a smooth node, turned as its neighbours turned.
         let count = c.len();
         let turned = |i: usize, end: bool| -> Vec2 {
@@ -344,7 +344,7 @@ pub fn weigh(ch: char, glyph: &[Contour], m: &Metrics, r: &Recipe, trim: Trim) -
         };
         let curves: Vec<_> = (0..count).filter(|&i| !c.is_line(i)).map(|i| (i, handles(&c.seg(i), nodes[i].p, nodes[(i + 1) % count].p, turned(i, false), turned(i, true)))).collect();
         for (i, h) in curves { nodes[i].out = Some(h); }
-        Contour { nodes }
+        Contour::of(nodes)
     }).collect();
     keep_apart(glyph, &mut out, &part);
     out

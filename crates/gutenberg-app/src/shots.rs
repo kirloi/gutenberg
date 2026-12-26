@@ -7,7 +7,7 @@ use crate::start::Begin;
 use crate::tools::Tool;
 use egui::{pos2, Key, Pos2};
 use egui_kittest::{kittest::Queryable, Harness};
-use gutenberg_core::{Tip, Traps, WEIGHTS};
+use gutenberg_core::{kurbo::BezPath, outline, Layer, Mode, Tip, Traps, WEIGHTS};
 
 fn open(settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> { open_at(1.0, settings, size, theme, draws) }
 fn open_at(sharp: f32, settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> {
@@ -32,6 +32,8 @@ fn pull(h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2) {
     for k in [0.3, 0.7, 1.0] { h.hover_at(from.lerp(to, k)); h.step(); }
     h.drop_at(to); h.run_steps(2);
 }
+/// A layer with this path.
+fn path(name: &str, d: &str) -> Layer { Layer::new(name, &outline::from_path(&BezPath::from_svg(d).unwrap()), Mode::Add) }
 fn quiet() -> Settings { Settings { start: false, ..Default::default() } }
 
 /// Where a place on the letter is on the screen.
@@ -45,7 +47,7 @@ fn boxes(all: &[(f64, f64, f64, f64)]) -> Harness<'static, Option<App>> {
     let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
     let p = app(&mut h).new_project();
     app(&mut h).make(p, Begin::Draw);
-    for b in all { app(&mut h).add_layer(format!("M{} {} H{} V{} H{} Z", b.0, b.1, b.2, b.3, b.0), "Box"); }
+    for b in all { app(&mut h).add_layer(path("Box", &format!("M{} {} H{} V{} H{} Z", b.0, b.1, b.2, b.3, b.0))); }
     app(&mut h).project.layers.entry('n').or_default();
     h.run_steps(3);
     h
@@ -168,6 +170,155 @@ fn layers_line_up_and_become_one() {
 }
 
 #[test]
+fn corners_turn_round_on_the_page_and_stay_corners() {
+    let mut h = boxes(&[(0.0, 0.0, 300.0, 500.0)]);
+    let was = app(&mut h).project.layers[&'n'][0].path.clone();
+    h.key_press(Key::C);
+    h.run_steps(2);
+    let empty = spot(&mut h, 700.0, 650.0);
+    click(&mut h, empty);
+    let (from, to) = (spot(&mut h, 300.0, 500.0), spot(&mut h, 260.0, 500.0));
+    pull(&mut h, from, to);
+    let l = app(&mut h).project.layers[&'n'][0].clone();
+    assert_eq!((l.path.as_str(), l.corners.len()), (was.as_str(), 1));
+    assert!((l.corners[0].2 - 40.0).abs() < 8.0, "{:?}", l.corners);
+    // A picture says what kind of corner, and the finished letter has it.
+    press(&mut h, "Scoop");
+    assert_eq!(app(&mut h).project.layers[&'n'][0].corners[0].3, outline::Bend::Scoop);
+    assert!(app(&mut h).family.as_ref().unwrap().glyphs[&'n'].masters[1].outline[0].len() > 4);
+    app(&mut h).undo();
+    app(&mut h).undo();
+    h.run_steps(2);
+    assert!(app(&mut h).project.layers[&'n'][0].corners.is_empty());
+}
+
+#[test]
+fn a_button_shows_what_it_would_do_and_does_nothing_yet() {
+    let mut h = boxes(&[(0.0, 0.0, 300.0, 500.0)]);
+    crate::app::shut(&h.ctx, &["Layer", "Points", "Corners"]);
+    h.run_steps(2);
+    let was = app(&mut h).project.clone();
+    let at = h.get_by_label("A quarter turn left").rect().center();
+    h.hover_at(at);
+    h.run_steps(3);
+    let trial = app(&mut h).trial.clone().unwrap();
+    assert!((outline::bounds(&trial).unwrap().width() - 500.0).abs() < 1.0);
+    assert!(app(&mut h).project == was);
+    click(&mut h, at);
+    assert!((layers(&mut h)[0].1.width() - 500.0).abs() < 1.0);
+    // Done, it isn't shown a second time under the same pointer.
+    assert!(app(&mut h).trial.is_none());
+}
+
+#[test]
+fn lines_have_a_thickness_and_shift_an_angle() {
+    let mut h = boxes(&[]);
+    h.key_press(Key::N);
+    h.run_steps(2);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    pull(&mut h, pos2(520.0, 500.0), pos2(640.0, 390.0));
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    let l = app(&mut h).project.layers[&'n'][0].clone();
+    let o = l.outline();
+    let d = o[0].nodes[1].p - o[0].nodes[0].p;
+    assert!(o[0].open && (d.x - d.y).abs() < 1.5 && d.x > 50.0, "{d:?}");
+    assert!(l.line.is_some());
+    // As a shape it would close; back as a line it is what it was.
+    press(&mut h, "Round turns");
+    assert!(app(&mut h).nib.unwrap().round);
+    // The pen leaves a line too, with Enter.
+    h.key_press(Key::P);
+    h.run_steps(2);
+    for p in [[500.0, 300.0], [560.0, 300.0], [560.0, 400.0]] { click(&mut h, p.into()); }
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let l = app(&mut h).project.layers[&'n'][1].clone();
+    assert!(l.outline()[0].open && l.outline()[0].len() == 3 && l.line.unwrap().round);
+    // By hand, and all the others.
+    for (key, name) in [(Key::B, "Pencil"), (Key::S, "Star"), (Key::G, "Ring"), (Key::A, "Arch")] {
+        h.key_press(key);
+        h.run_steps(2);
+        pull(&mut h, pos2(480.0, 500.0), pos2(620.0, 380.0));
+        assert_eq!(app(&mut h).project.layers[&'n'].last().unwrap().name, name);
+    }
+}
+
+#[test]
+fn a_knife_makes_two() {
+    let mut h = boxes(&[(0.0, 0.0, 300.0, 500.0)]);
+    h.key_press(Key::K);
+    h.run_steps(2);
+    let (from, to) = (spot(&mut h, -60.0, 200.0), spot(&mut h, 380.0, 210.0));
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    pull(&mut h, from, to);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    let now = layers(&mut h);
+    assert_eq!((now.len(), app(&mut h).chosen.len(), app(&mut h).tool), (2, 1, Tool::Select));
+    assert!((now[0].1.height() + now[1].1.height() - 500.0).abs() < 1.0, "{now:?}");
+    // A drawing is cut as well, holes and all, and still looks the same.
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).letter = 'o';
+    app(&mut h).go(Tab::Draw);
+    h.run_steps(3);
+    let ink = |h: &mut Harness<'static, Option<App>>| app(h).family.as_ref().unwrap().glyphs[&'o'].masters[1].outline.iter().map(|c| c.area()).sum::<f64>();
+    let was = ink(&mut h);
+    app(&mut h).take_tool(Tool::Knife);
+    h.run_steps(2);
+    let (from, to) = (spot(&mut h, -100.0, 250.0), spot(&mut h, 900.0, 260.0));
+    pull(&mut h, from, to);
+    assert_eq!(app(&mut h).project.layers[&'o'].len(), 2);
+    assert!((ink(&mut h) / was - 1.0).abs() < 0.003);
+}
+
+#[test]
+fn copied_cut_pasted_and_put_in_another_letter() {
+    let mut h = boxes(&[(0.0, 0.0, 100.0, 500.0), (200.0, 0.0, 300.0, 500.0)]);
+    app(&mut h).project.layers.get_mut(&'n').unwrap()[1].grow = 12.0;
+    h.run_steps(2);
+    h.event(egui::Event::Copy);
+    h.run_steps(2);
+    let (svg, all) = app(&mut h).clip.clone();
+    assert!(svg.starts_with("<svg") && all.len() == 1);
+    app(&mut h).turn_to('o');
+    h.run_steps(2);
+    h.event(egui::Event::Paste(svg));
+    h.run_steps(3);
+    assert_eq!(app(&mut h).project.layers[&'o'].last().unwrap().grow, 12.0);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::D);
+    h.run_steps(2);
+    let n = app(&mut h).project.layers[&'o'].len();
+    h.event(egui::Event::Cut);
+    h.run_steps(2);
+    assert_eq!(app(&mut h).project.layers[&'o'].len(), n - 1);
+    // From another app, and then something that is no picture at all.
+    h.event(egui::Event::Paste("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><path d='M2 2H18V18Z'/></svg>".into()));
+    h.event(egui::Event::Paste("only words".into()));
+    h.run_steps(3);
+    assert_eq!(app(&mut h).project.layers[&'o'].len(), n);
+}
+
+#[test]
+fn space_shows_the_letter_alone_and_panels_make_room() {
+    let mut h = boxes(&[(0.0, 0.0, 100.0, 500.0)]);
+    let was = app(&mut h).project.clone();
+    h.key_down(Key::Space);
+    h.run_steps(3);
+    assert!(h.query_by_label("The points of n").is_none());
+    h.key_up(Key::Space);
+    h.run_steps(3);
+    assert!(h.query_by_label("The points of n").is_some() && app(&mut h).project == was);
+    let narrow = h.get_by_label("The points of n").rect().width();
+    h.key_press(Key::Backslash);
+    h.run_steps(3);
+    assert!(h.get_by_label("The points of n").rect().width() > narrow + 400.0);
+    h.key_press(Key::Backslash);
+    h.run_steps(3);
+    // Folded away it stays so, and is remembered.
+    press(&mut h, "Fold Points");
+    assert!(h.query_by_label("Clean up").is_none() && app(&mut h).settings.shut.contains("Points"));
+}
+
+#[test]
 fn a_drawing_in_layers_and_back() {
     let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
     app(&mut h).letter = 'o';
@@ -175,7 +326,7 @@ fn a_drawing_in_layers_and_back() {
     h.run_steps(3);
     let ink = |h: &mut Harness<'static, Option<App>>| app(h).family.as_ref().unwrap().glyphs[&'o'].masters[1].outline.iter().map(|c| c.area()).sum::<f64>();
     let was = ink(&mut h);
-    press(&mut h, "Take apart");
+    press(&mut h, "Take the drawing apart");
     assert_eq!(app(&mut h).project.layers[&'o'].iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Shape", "Hole"]);
     assert!((ink(&mut h) / was - 1.0).abs() < 0.002);
     // The hole is a shape like any other: without it the letter is full.
@@ -231,9 +382,11 @@ fn a_letter_from_scratch_has_everything() {
     app(&mut h).take_tool(Tool::Oval);
     h.run_steps(2);
     let before = app(&mut h).project.layers[&'n'][0].path.clone();
-    press(&mut h, "Curved side");
+    press(&mut h, "Curved");
     assert_ne!(app(&mut h).project.layers[&'n'][0].path, before);
     // Ink traps on this letter alone, then on all.
+    crate::app::shut(&h.ctx, &["Layer", "Points", "Place"]);
+    h.run_steps(2);
     press(&mut h, "Ink traps");
     let a = app(&mut h);
     assert!(a.project.traps_of('n').on && !a.project.traps.on && !a.project.traps_of('o').on);
@@ -322,6 +475,52 @@ fn an_empty_family_has_every_page_too() {
     }
 }
 
+/// How long a frame takes while something is pulled. Only says so; how fast is fast enough depends on the computer.
+#[test]
+#[ignore = "measures, and says how long"]
+fn speed() {
+    let run = |name: &str, h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2| {
+        h.hover_at(from); h.step(); h.drag_at(from); h.step();
+        let mut all = vec![];
+        for i in 0..60 {
+            h.hover_at(from.lerp(to, i as f32 / 20.0));
+            let t = std::time::Instant::now();
+            h.step();
+            all.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        h.drop_at(to); h.run_steps(2);
+        all.sort_by(f64::total_cmp);
+        println!("{name}: {:.1} ms a frame, one in ten over {:.1}, worst {:.1}", all[30], all[53], all[59]);
+    };
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).go(Tab::Draw);
+    app(&mut h).letter = 'o';
+    h.run_steps(3);
+    let (from, to) = (spot(&mut h, 285.0, 540.0), spot(&mut h, 300.0, 620.0));
+    run("a point of a drawing", &mut h, from, to);
+    // Twenty letters with a line, a ring and a rounded box on each.
+    for c in "ABCDEFGHIJKLMNOPQRST".chars() {
+        app(&mut h).letter = c;
+        let mut a = path("Box", "M60 0 H150 V700 H60 Z");
+        a.corners = (0..4).map(|i| (0, i, 30.0, outline::Bend::Round)).collect();
+        app(&mut h).add_layer(a);
+        let mut l = Layer { line: Some(gutenberg_core::Line { width: 110.0, thin: 0.35, ..Default::default() }), ..path("Line", "") };
+        l.set(&outline::read(&BezPath::from_svg("M110 300 C150 480 420 560 430 330 L430 0").unwrap(), true));
+        app(&mut h).add_layer(l);
+    }
+    h.run_steps(3);
+    let (from, to) = (spot(&mut h, 430.0, 60.0), spot(&mut h, 520.0, 90.0));
+    run("a line, with twenty letters in layers", &mut h, from, to);
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).project.serifs.on = true;
+    app(&mut h).project.traps.on = true;
+    app(&mut h).go(Tab::Draw);
+    app(&mut h).letter = 'n';
+    h.run_steps(3);
+    let (from, to) = (spot(&mut h, 285.0, 540.0), spot(&mut h, 300.0, 620.0));
+    run("with serifs and ink traps on", &mut h, from, to);
+}
+
 #[test]
 #[ignore = "takes pictures, for a person to look at"]
 fn pictures() {
@@ -404,7 +603,7 @@ fn pictures() {
         shot(&mut h, "style");
     };
     let details = || {
-        let mut h = Harness::builder().with_size([860.0, 520.0]).with_pixels_per_point(2.0).with_context_setup(crate::theme::install).wgpu().build_ui(|ui| {
+        let mut h = Harness::builder().with_size([860.0, 900.0]).with_pixels_per_point(2.0).with_context_setup(crate::theme::install).wgpu().build_ui(|ui| {
             ui.painter().rect_filled(ui.max_rect().expand(20.0), 0.0, egui::Color32::WHITE);
             for (i, icon) in crate::draw::Icon::ALL.into_iter().enumerate() {
                 let at = pos2(45.0 + (i % 11) as f32 * 76.0, 50.0 + (i / 11) as f32 * 100.0);
@@ -432,7 +631,7 @@ fn pictures() {
         let p = app(&mut h).new_project();
         app(&mut h).make(p, Begin::Draw);
         app(&mut h).letter = 'A';
-        app(&mut h).add_layer("M15 0 L265 700 L365 700 L630 0 L520 0 L440 194 L190 196 L110 0 Z".into(), "Path");
+        app(&mut h).add_layer(path("Path", "M15 0 L265 700 L365 700 L630 0 L520 0 L440 194 L190 196 L110 0 Z"));
         let t = Traps { on: true, open: 120.0, ..Traps::default() };
         app(&mut h).project.own.insert('A', gutenberg_core::Own { traps: Some(t), serifs: None });
         app(&mut h).take_tool(Tool::Oval);
@@ -454,7 +653,7 @@ fn pictures() {
             h.run_steps(3);
             let d = app(&mut h).family.as_ref().unwrap().drawn[&'R'].clone();
             app(&mut h).project.split('R', &d);
-            app(&mut h).add_layer("M300 -40 H700 V120 H300 Z".into(), "Box");
+            app(&mut h).add_layer(path("Box", "M300 -40 H700 V120 H300 Z"));
             app(&mut h).project.layers.get_mut(&'R').unwrap()[2].mode = gutenberg_core::Mode::Except;
             shot(&mut h, &format!("layers-one-{name}"));
             app(&mut h).chosen = vec![0, 2];
@@ -468,8 +667,50 @@ fn pictures() {
         h.run_steps(3);
         shot(&mut h, "layers-drawing");
     };
+    // A letter with everything there is to draw with.
+    let vectors = || {
+        for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+            let mut h = open(quiet(), [1280.0, 900.0], theme, true);
+            let p = app(&mut h).new_project();
+            app(&mut h).make(p, Begin::Draw);
+            let mut stem = path("Box", "M60 0 H150 V700 H60 Z");
+            stem.corners = vec![(0, 0, 45.0, outline::Bend::Round), (0, 1, 45.0, outline::Bend::Scoop), (0, 2, 30.0, outline::Bend::Straight)];
+            app(&mut h).add_layer(stem);
+            let mut arch = Layer { line: Some(gutenberg_core::Line { width: 110.0, thin: 0.35, angle: 25.0, ..Default::default() }), ..path("Line", "") };
+            arch.set(&outline::read(&BezPath::from_svg("M110 300 C150 480 420 560 430 330 L430 0").unwrap(), true));
+            app(&mut h).add_layer(arch);
+            shot(&mut h, &format!("vectors-line-{name}"));
+            let at = h.get_by_label("Filled").rect().center();
+            h.hover_at(at);
+            shot(&mut h, &format!("vectors-peek-{name}"));
+            app(&mut h).chosen = vec![0];
+            h.hover_at(pos2(700.0, 850.0));
+            shot(&mut h, &format!("vectors-corners-{name}"));
+            app(&mut h).take_tool(Tool::Knife);
+            shot(&mut h, &format!("vectors-knife-{name}"));
+            app(&mut h).take_tool(Tool::Select);
+            h.key_down(Key::Space);
+            shot(&mut h, &format!("vectors-space-{name}"));
+            h.key_up(Key::Space);
+            h.key_press(Key::Backslash);
+            shot(&mut h, &format!("vectors-wide-{name}"));
+        }
+        let mut h = open(quiet(), [820.0, 700.0], egui::Theme::Light, true);
+        app(&mut h).go(Tab::Draw);
+        app(&mut h).project.traps.on = true;
+        app(&mut h).project.serifs.on = true;
+        shot(&mut h, "vectors-small");
+        let mut h = open(quiet(), [1280.0, 1700.0], egui::Theme::Light, true);
+        app(&mut h).go(Tab::Draw);
+        app(&mut h).project.traps.on = true;
+        app(&mut h).project.serifs.on = true;
+        h.run_steps(2);
+        app(&mut h).editor.as_mut().unwrap().pick_all();
+        shot(&mut h, "vectors-tall");
+    };
     std::thread::scope(|s| {
         s.spawn(layered);
+        s.spawn(vectors);
         s.spawn(details);
         s.spawn(scratch);
         s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));

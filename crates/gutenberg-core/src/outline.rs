@@ -1,23 +1,40 @@
 //! Outlines as nodes joined by lines or cubics. Ink is always on the left of the direction of
 //! travel (y up): outsides run anticlockwise, holes clockwise.
 
-use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveDeriv, ParamCurveExtrema, PathEl, Point, Rect, Shape, Vec2};
+use serde::{Deserialize, Serialize};
+use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveArclen, ParamCurveDeriv, ParamCurveExtrema, PathEl, Point, Rect, Shape, Vec2};
+
+/// What takes the place of a sharp corner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Bend { #[default] Round, Straight, /// A round that goes in.
+    Scoop, /// A small corner that goes in.
+    Notch }
 
 /// A point on the outline, and how it is joined to the next: `None` is a straight line.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Node {
     pub p: Point,
     pub out: Option<(Point, Point)>,
+    /// How large its corner is, 0 for a sharp one. The point itself stays where the corner would be.
+    pub soft: f64,
+    pub bend: Bend,
 }
+
+impl Node { pub fn new(p: Point, out: Option<(Point, Point)>) -> Node { Node { p, out, ..Node::default() } } }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Contour {
     pub nodes: Vec<Node>,
+    /// A line with two ends, which only a layer with a thickness can be.
+    pub open: bool,
 }
 
 pub type Outline = Vec<Contour>;
 
 impl Contour {
+    pub fn of(nodes: Vec<Node>) -> Contour { Contour { nodes, open: false } }
+    /// How many sides there are: one less than points when it is open.
+    pub fn sides(&self) -> usize { self.len() - (self.open && !self.is_empty()) as usize }
     pub fn len(&self) -> usize { self.nodes.len() }
     pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
 
@@ -37,7 +54,7 @@ impl Contour {
         let mut path = BezPath::new();
         if self.is_empty() { return path; }
         path.move_to(self.nodes[0].p);
-        for (i, node) in self.nodes.iter().enumerate() {
+        for (i, node) in self.nodes.iter().enumerate().take(self.sides()) {
             let next = self.nodes[(i + 1) % self.len()].p;
             match node.out {
                 Some((a, b)) => path.curve_to(a, b, next),
@@ -45,7 +62,7 @@ impl Contour {
                 None => {}
             }
         }
-        path.close_path();
+        if !self.open { path.close_path(); }
         path
     }
 
@@ -54,16 +71,18 @@ impl Contour {
     pub fn bounds(&self) -> Rect { self.path().bounding_box() }
 
     pub fn map(&self, f: impl Fn(Point) -> Point) -> Contour {
-        Contour { nodes: self.nodes.iter().map(|n| Node { p: f(n.p), out: n.out.map(|(a, b)| (f(a), f(b))) }).collect() }
+        Contour { nodes: self.nodes.iter().map(|n| Node { p: f(n.p), out: n.out.map(|(a, b)| (f(a), f(b))), ..*n }).collect(), open: self.open }
     }
 
     pub fn reversed(&self) -> Contour {
         let n = self.len();
         Contour {
+            open: self.open,
             nodes: (0..n).map(|k| {
-                let i = (n - k) % n;
+                // An open one begins at its other end.
+                let i = if self.open { n - 1 - k } else { (n - k) % n };
                 let before = (i + n - 1) % n;
-                Node { p: self.nodes[i].p, out: self.nodes[before].out.map(|(a, b)| (b, a)) }
+                Node { out: self.nodes[before].out.filter(|_| !self.open || i > 0).map(|(a, b)| (b, a)), ..self.nodes[i] }
             }).collect(),
         }
     }
@@ -92,33 +111,103 @@ pub fn map(outline: &[Contour], f: impl Fn(Point) -> Point + Copy) -> Outline {
     outline.iter().map(|c| c.map(f)).collect()
 }
 
-pub fn from_path(path: &BezPath) -> Outline {
+pub fn from_path(path: &BezPath) -> Outline { read(path, false) }
+
+/// Reads a path; with `open`, what doesn't come back to its start keeps its two ends.
+pub fn read(path: &BezPath, open: bool) -> Outline {
     let mut all: Outline = vec![];
     let mut now = Contour::default();
     let mut end = Point::ZERO;
-    let mut finish = |c: &mut Contour| {
+    let mut finish = |c: &mut Contour, closed: bool| {
         let mut c = std::mem::take(c);
+        c.open = open && !closed;
         // The last node repeats the first when the path came back by itself.
-        if c.len() > 1 && c.nodes[0].p.distance(c.nodes[c.len() - 1].p) < 1e-6 && c.nodes[c.len() - 1].out.is_none() { c.nodes.pop(); }
+        if !c.open && c.len() > 1 && c.nodes[0].p.distance(c.nodes[c.len() - 1].p) < 1e-6 && c.nodes[c.len() - 1].out.is_none() { c.nodes.pop(); }
         if c.len() > 1 { all.push(c); }
     };
     for el in path.elements() {
         match *el {
-            PathEl::MoveTo(p) => { finish(&mut now); now.nodes.push(Node { p, out: None }); end = p; }
-            PathEl::LineTo(p) => { now.nodes.push(Node { p, out: None }); end = p; }
+            PathEl::MoveTo(p) => { finish(&mut now, false); now.nodes.push(Node::new(p, None)); end = p; }
+            PathEl::LineTo(p) => { now.nodes.push(Node::new(p, None)); end = p; }
             PathEl::QuadTo(q, p) => {
                 now.nodes.last_mut().unwrap().out = Some((end.lerp(q, 2.0 / 3.0), p.lerp(q, 2.0 / 3.0)));
-                now.nodes.push(Node { p, out: None }); end = p;
+                now.nodes.push(Node::new(p, None)); end = p;
             }
             PathEl::CurveTo(a, b, p) => {
                 now.nodes.last_mut().unwrap().out = Some((a, b));
-                now.nodes.push(Node { p, out: None }); end = p;
+                now.nodes.push(Node::new(p, None)); end = p;
             }
-            PathEl::ClosePath => finish(&mut now),
+            PathEl::ClosePath => finish(&mut now, true),
         }
     }
-    finish(&mut now);
+    finish(&mut now, false);
     all
+}
+
+/// The corners that aren't sharp: contour, point, size and kind. Kept beside the path, which has no place for them.
+pub type Corners = Vec<(usize, usize, f64, Bend)>;
+
+pub fn corners(o: &[Contour]) -> Corners {
+    o.iter().enumerate().flat_map(|(c, k)| k.nodes.iter().enumerate().filter(|n| n.1.soft > 0.0).map(move |(i, n)| (c, i, n.soft, n.bend))).collect()
+}
+
+pub fn set_corners(o: &mut [Contour], all: &Corners) {
+    for &(c, i, soft, bend) in all { if let Some(n) = o.get_mut(c).and_then(|c| c.nodes.get_mut(i)) { n.soft = soft.clamp(0.0, 5000.0); n.bend = bend; } }
+}
+
+/// The outline with its corners as they were asked for. Curves are followed as well as straight sides, and
+/// where two corners want the same side they share it.
+pub fn softened(o: &[Contour]) -> Outline { o.iter().map(soften).collect() }
+
+fn soften(c: &Contour) -> Contour {
+    let n = c.len();
+    if n < 2 || c.nodes.iter().all(|k| k.soft <= 0.0) { return c.clone(); }
+    let long: Vec<f64> = (0..n).map(|i| if i < c.sides() { c.seg(i).arclen(0.05) } else { 0.0 }).collect();
+    // How much of each side a corner takes: what a circle of its size needs between these two directions.
+    let want: Vec<f64> = (0..n).map(|i| {
+        if c.nodes[i].soft <= 0.0 || (c.open && (i == 0 || i == n - 1)) { return 0.0; }
+        let (u, v) = (tangent(&c.seg((i + n - 1) % n), true), tangent(&c.seg(i), false));
+        let turn = u.cross(v).atan2(u.dot(v)).abs();
+        if turn < 0.05 { 0.0 } else if c.nodes[i].bend == Bend::Round { c.nodes[i].soft * (turn / 2.0).min(1.52).tan() } else { c.nodes[i].soft }
+    }).collect();
+    let takes: Vec<f64> = (0..n).map(|i| {
+        let share = |side: usize, other: usize| if want[i] + want[other] > long[side] * 0.998 { long[side] * 0.998 * want[i] / (want[i] + want[other]) } else { want[i] };
+        if want[i] <= 0.0 { 0.0 } else { share((i + n - 1) % n, (i + n - 1) % n).min(share(i, (i + 1) % n)) }
+    }).collect();
+    let mut nodes = vec![];
+    for i in 0..n {
+        let (z, last) = ((i + 1) % n, i >= c.sides());
+        // What is left of the side after this point.
+        let s = c.seg(i);
+        let from = if takes[i] > 0.0 { s.inv_arclen(takes[i], 0.01) } else { 0.0 };
+        let to = if !last && takes[z] > 0.0 { s.inv_arclen(long[i] - takes[z], 0.01) } else { 1.0 };
+        let rest = s.subsegment(from..to.max(from));
+        if takes[i] > 0.0 {
+            let before = c.seg((i + n - 1) % n);
+            let at = before.inv_arclen(long[(i + n - 1) % n] - takes[i], 0.01);
+            let (a, b, p) = (before.eval(at), rest.p0, c.nodes[i].p);
+            let (u, v) = (direction(&before, at), direction(&s, from));
+            let turn = u.cross(v).atan2(u.dot(v)).abs();
+            match c.nodes[i].bend {
+                Bend::Straight => nodes.push(Node::new(a, None)),
+                Bend::Notch => { nodes.push(Node::new(a, None)); nodes.push(Node::new(a + (b - p), None)); }
+                Bend::Round => {
+                    // The handles a circle would have between two such directions.
+                    let h = a.distance(b) / (2.0 * (turn / 2.0).sin().max(1e-3)) * 4.0 / 3.0 * (turn / 4.0).tan();
+                    nodes.push(Node::new(a, Some((a + u * h, b - v * h))));
+                }
+                Bend::Scoop => {
+                    let (x, y) = (a - p, b - p);
+                    let open = x.cross(y).atan2(x.dot(y));
+                    let k = 4.0 / 3.0 * (open / 4.0).tan();
+                    nodes.push(Node::new(a, Some((a + Vec2::new(-x.y, x.x) * k, b - Vec2::new(-y.y, y.x) * k))));
+                }
+            }
+        }
+        // A side used up from both ends leaves nothing between the two corners.
+        nodes.push(Node::new(rest.p0, (!last && !c.is_line(i)).then_some((rest.p1, rest.p2))));
+    }
+    Contour { nodes, open: c.open }
 }
 
 /// Makes a drawing ready for the weights: no doubled or needless points, curves split at their
@@ -175,7 +264,7 @@ fn weld(c: &Contour, small: f64) -> Contour {
         }) else { break };
         nodes.remove(i);
     }
-    Contour { nodes }
+    Contour::of(nodes)
 }
 
 fn split_extremes(c: &Contour) -> Contour {
@@ -190,10 +279,10 @@ fn split_extremes(c: &Contour) -> Contour {
         cuts.push(1.0);
         for w in cuts.windows(2) {
             let part = s.subsegment(w[0]..w[1]);
-            nodes.push(Node { p: part.p0, out: Some((part.p1, part.p2)) });
+            nodes.push(Node::new(part.p0, Some((part.p1, part.p2))));
         }
     }
-    Contour { nodes }
+    Contour::of(nodes)
 }
 
 /// Joins pieces of one round back into one curve, where that changes nothing visible. Fonts and PDFs often
@@ -220,14 +309,14 @@ fn fuse(c: &Contour, near: f64) -> Contour {
             loop {
                 let from = (at + k) % n;
                 if take == 1 { nodes.push(c.nodes[from]); break; }
-                if let Some(h) = one_curve(c, from, take, near) { nodes.push(Node { p: c.nodes[from].p, out: Some(h) }); break; }
+                if let Some(h) = one_curve(c, from, take, near) { nodes.push(Node::new(c.nodes[from].p, Some(h))); break; }
                 take -= 1;
             }
             k += take;
         }
         i += many;
     }
-    Contour { nodes }
+    Contour::of(nodes)
 }
 
 /// One curve in place of `take` pieces, if it stays `near` them. Least squares for the two handle lengths.

@@ -21,11 +21,6 @@ pub fn tile(ui: &mut Ui, title: &str, on: bool, width: f32) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A tile that does something rather than choosing, and may have nothing to do it to.
-pub fn act(ui: &mut Ui, title: &str, chosen: bool, on: bool, width: f32) -> bool {
-    ui.add_enabled_ui(on, |ui| tile(ui, title, chosen && on, width).clicked()).inner
-}
-
 /// A few options in one track, as wide as each other; the chosen one is raised out of it in ink.
 pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, all: &[(T, &str)]) -> bool {
     let b = brand(ui);
@@ -220,31 +215,92 @@ pub fn number(ui: &mut Ui, title: &str, v: &mut f64, width: f32) -> bool {
         let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt(title).max_rect(inner).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let look = &mut ui.visuals_mut().widgets;
         for w in [&mut look.inactive, &mut look.hovered] { w.weak_bg_fill = Color32::TRANSPARENT; w.bg_fill = Color32::TRANSPARENT; }
-        ui.add(egui::DragValue::new(v).speed(1.0).fixed_decimals(0));
+        ui.add(egui::DragValue::new(v).speed(1.0).custom_formatter(|v, _| format!("{v:.0}").replace("-0", "0").replace('-', "−")));
     }
     (*v - before).abs() > 1e-9
 }
 
+/// The parts of the panels that are folded away, by name.
+#[derive(Clone, Default, PartialEq)]
+pub struct Shut(pub std::collections::BTreeSet<String>);
+impl Shut {
+    fn id() -> egui::Id { egui::Id::unique("shut") }
+    pub fn get(ctx: &egui::Context) -> Shut { ctx.data(|d| d.get_temp(Shut::id())).unwrap_or_default() }
+    pub fn put(self, ctx: &egui::Context) { ctx.data_mut(|d| d.insert_temp(Shut::id(), self)); }
+}
+
+/// The head of a part that folds away, with a switch where it can be left out. Says whether to show what is in it.
+pub fn fold(ui: &mut Ui, key: &str, title: &str, on: Option<&mut bool>) -> bool {
+    let b = brand(ui);
+    let mut all = Shut::get(ui.ctx());
+    let mut open = !all.0.contains(key);
+    let before = open;
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, b.tile_hover));
+    let y = r.center().y + 1.0;
+    let head = Rect::from_min_max(r.min, pos2(r.right() - if on.is_some() { 42.0 } else { 0.0 }, r.bottom()));
+    let resp = ui.interact(head, egui::Id::unique(("fold", key)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, format!("Fold {key}")));
+    if resp.clicked() { open = !open; }
+    let mut show = open;
+    if let Some(v) = on {
+        let resp = ui.interact(Rect::from_min_max(pos2(head.right(), r.top()), r.max), egui::Id::unique(("switch", key)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        // What is turned on is there to be seen.
+        if resp.clicked() { *v = !*v; if *v { open = true; } }
+        resp.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *v, title));
+        switch(ui, pos2(r.right(), y), resp.id, *v);
+        focus(ui, r, &resp);
+        show = open && *v;
+    }
+    draw::icon(ui.painter(), pos2(r.left() + 5.0, y), 11.0, if show { Icon::Open } else { Icon::Shut }, b.quiet);
+    ui.painter().text(pos2(r.left() + 17.0, y), Align2::LEFT_CENTER, title, semi(13.0), b.ink);
+    focus(ui, r, &resp);
+    if open != before { if open { all.0.remove(key); } else { all.0.insert(key.into()); } all.put(ui.ctx()); }
+    show
+}
+
+/// A few options as pictures in a row; says which one the pointer is on.
+pub fn pick<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, all: &[(T, Icon, &str, &str)]) -> Option<T> {
+    let mut hot = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let w = (ui.available_width() - 4.0 * (all.len() - 1) as f32) / all.len() as f32;
+        for (v, icon, name, what) in all {
+            let r = icon_tile(ui, *icon, name, *now == *v, w).on_hover_text(*what);
+            if r.hovered() && *now != *v { hot = Some(*v); }
+            if r.clicked() { *now = *v; }
+        }
+    });
+    hot
+}
+
 /// A symbol alone, in a row that fills the width.
-pub fn icon_cell(ui: &mut Ui, icon: Icon, title: &str, on: bool, width: f32) -> bool {
+pub fn icon_cell(ui: &mut Ui, icon: Icon, title: &str, on: bool, width: f32) -> Response {
     let b = brand(ui);
     let (r, resp) = ui.allocate_exact_size(vec2(width, 30.0), if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, on, title));
     ui.painter().rect_filled(r, ROUND, if on && resp.hovered() { b.tile_hover } else { b.tile });
     draw::icon(ui.painter(), r.center(), 17.0, icon, if on { b.ink } else { b.ink.gamma_multiply(0.3) });
     focus(ui, r, &resp);
-    if on { resp.on_hover_text(title).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() } else { resp.on_hover_text(title); false }
+    if on { resp.on_hover_text(title).on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp.on_hover_text(title) }
 }
 
 /// A symbol over its name, as one of a row.
 pub fn icon_tile(ui: &mut Ui, icon: Icon, title: &str, on: bool, width: f32) -> Response {
+    named_tile(ui, title, on, width, |ui, r, ink| draw::icon(ui.painter(), r.center(), 18.0, icon, ink))
+}
+/// The same with the foot of a stem, to show a serif as it is.
+pub fn picture_tile(ui: &mut Ui, path: &gutenberg_core::kurbo::BezPath, title: &str, on: bool, width: f32) -> Response {
+    named_tile(ui, title, on, width, |ui, r, ink| draw::fill(&ui.painter().with_clip_rect(r), r, &(draw::to_screen(vec2(r.width() / 2.0 - 45.0 * 0.12, r.height() - 1.0), 120.0) * path), ink))
+}
+fn named_tile(ui: &mut Ui, title: &str, on: bool, width: f32, picture: impl FnOnce(&Ui, Rect, Color32)) -> Response {
     let b = brand(ui);
     let (r, resp) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, title));
     ui.painter().rect_filled(r, ROUND, if on { b.ink } else if resp.hovered() { b.tile_hover } else { b.tile });
-    let ink = if on { b.on_ink } else { b.ink };
-    draw::icon(ui.painter(), pos2(r.center().x, r.top() + 18.0), 18.0, icon, ink);
-    ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, title, medium(11.0), ink);
+    let ink = if on { b.on_ink } else { b.ink }.gamma_multiply(if ui.is_enabled() { 1.0 } else { 0.35 });
+    picture(ui, Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 6.0), pos2(r.right() - 3.0, r.top() + 30.0)), ink);
+    ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, title, medium(if width < 40.0 { 10.0 } else { 11.0 }), ink);
     focus(ui, r, &resp);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
