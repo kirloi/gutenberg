@@ -17,6 +17,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **Versions of the family.** Outline, inline, shadow, 3D and stencil, from the same drawing and in every weight. Tick the ones you want, and each is exported as a family of its own.
 - **Every corner at once.** Make the whole font soft, rounded, or with ends as round as a pill, or bevel, scoop out or notch every corner, in every weight. One letter can have its own.
 - **Layers in every letter.** Each shape is a layer: click it on the page to pick it, Shift click for one more, and Delete takes it away. Layers add, cut, cross or leave out what is under them, and stay as they are; or make several into one shape. A drawing comes apart into layers and goes back together.
+- **Parts that letters share.** Put a stem or an arch on other letters and it stays one part: change it in n, and h, m and u follow. Each can stand somewhere else, or be flipped.
 - **Lined up.** Align points and shapes with each other, or one shape with the letter and its lines, and give three or more the same room between them.
 - **Blocks.** Start a square, monospaced font from a few numbers, from thin lines to solid blocks with slits.
 - **Spaced for you.** By the white at the sides of each letter, with room to correct it.
@@ -39,7 +40,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 
 ## Not there yet
 
-Kerning suggestions, strokes that change thickness along the way, parts shared between letters, italics, scripts, pictures to trace, width as an axis of the variable font, and a Mac app made only for the Mac. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
+Kerning suggestions, strokes that change thickness along the way, italics, scripts, pictures to trace, width as an axis of the variable font, and a Mac app made only for the Mac. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
 
 ## Run it
 

@@ -88,6 +88,8 @@ pub struct App {
     pub clip: (String, Vec<gutenberg_core::Layer>),
     /// Letters to put a layer on.
     pub put_on: String,
+    /// Whether it then stays one part, or they are copies.
+    pub together: bool,
     /// The narrow and the wide family, and what they were made from.
     pub others: Option<(Project, [Family; 2])>,
     /// Shapes from a PDF or an SVG that don't say which letters they are, and what was typed for them.
@@ -120,7 +122,7 @@ impl App {
         let mut app = App {
             start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
-            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
+            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
         };
         app.sample();
@@ -272,6 +274,7 @@ impl App {
         });
         if undo { self.undo(); }
         if redo { self.redo(); }
+        self.project.follow(&self.built);
         // One step per gesture, not one per pixel of a drag.
         if self.project != self.settled && !ctx.input(|i| i.pointer.any_down()) {
             self.past.push(std::mem::replace(&mut self.settled, self.project.clone()));

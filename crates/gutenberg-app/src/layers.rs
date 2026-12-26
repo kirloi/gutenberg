@@ -14,6 +14,7 @@ use gutenberg_core::{family, outline, sheet, Layer, Metrics, Mode};
 
 /// What a layer was drawn as, for as long as it keeps the name; or what it does, when it isn't just added.
 fn shape_of(l: &Layer) -> Icon {
+    if l.tie.is_some() { return Icon::Link; }
     if l.mode != Mode::Add { return icon_of(l.mode); }
     match l.name.split(' ').next() {
         Some("Oval") => Icon::Oval, Some("Triangle") => Icon::Triangle, Some("Pill") => Icon::Pill, Some("Star") => Icon::Star, Some("Ring") => Icon::Ring, Some("Arch") => Icon::Arch,
@@ -76,7 +77,7 @@ impl App {
         if made.is_empty() { self.message = Some("Nothing would be left of these. Lay them over each other first.".into()); return; }
         let Some(all) = self.project.layers.get_mut(&self.letter) else { return };
         let l = &mut all[self.chosen[0]];
-        (l.line, l.grow) = (None, 0.0);
+        (l.line, l.grow, l.tie) = (None, 0.0, None);
         l.set(&made);
         for &i in self.chosen[1..].iter().rev() { all.remove(i); }
         self.chosen.truncate(1);
@@ -233,7 +234,7 @@ impl App {
         let advance = |i: usize| g.as_ref().map_or((0.0, ghost.as_ref().map_or(600.0, |s| s.advance)), |g| (-g.shift[i], g.masters[i].advance - g.shift[i]));
         // Shown under the points when the finished letter is more than what is being edited.
         let same_size = self.project.width == 1.0 && self.project.contrast == 1.0;
-        let dressed = layers > 0 || self.project.serifs_of(c).on || self.project.traps_of(c).on;
+        let dressed = layers > 0 || self.project.serifs_of(c).on || self.project.traps_of(c).on || self.project.edges_of(c).on;
         let whole = |e: usize| g.as_ref().map(|g| outline::map(&g.masters[e].outline, |p| Point::new(p.x - g.shift[e], p.y))).unwrap_or_default();
         let under = match end { Some(e) if g.is_some() && dressed && (e != 1 || same_size) => whole(e), _ => ghost.as_ref().map(|s| s.outline.clone()).unwrap_or_default() };
         let mode = self.chosen.first().and_then(|&i| self.project.layers.get(&c)?.get(i)).map(|l| l.mode);

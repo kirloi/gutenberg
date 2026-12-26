@@ -1,6 +1,7 @@
 //! From drawings to a family: heights, spacing, accents, and the three masters every weight comes from.
 
 use crate::blocks::Blocks;
+use crate::share::Tie;
 use crate::effect::{Effects, Kind};
 use crate::details::{dress, edge, Edges, Own, Serifs, Traps, Without};
 use crate::kerning::Kerning;
@@ -62,6 +63,9 @@ pub struct Project {
     pub heavy_fixes: BTreeMap<char, Fix>,
     /// Shapes on top of a letter's drawing, from the bottom up.
     pub layers: BTreeMap<char, Vec<Layer>>,
+    /// The parts letters share, as they are before a letter moves them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<u64, Layer>,
     /// Letters whose drawing is put away, so that only their layers count.
     pub bare: BTreeSet<char>,
     pub serifs: Serifs,
@@ -123,10 +127,13 @@ pub struct Layer {
     /// Larger all around by this much, or smaller.
     #[serde(skip_serializing_if = "is_zero")]
     pub grow: f64,
+    /// What it shares with layers of other letters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tie: Option<Tie>,
 }
 fn is_zero(v: &f64) -> bool { *v == 0.0 }
 
-impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], line: None, grow: 0.0 } } }
+impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], line: None, grow: 0.0, tie: None } } }
 
 impl Layer {
     pub fn new(name: impl Into<String>, o: &[Contour], mode: Mode) -> Layer { let mut l = Layer { name: name.into(), mode, ..Layer::default() }; l.set(o); l }
@@ -170,7 +177,7 @@ impl Default for Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
             thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
-            layers: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            layers: BTreeMap::new(), parts: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(), effects: Effects::default(), seen: Kind::Plain, made: [Kind::Plain].into(),
         }
     }

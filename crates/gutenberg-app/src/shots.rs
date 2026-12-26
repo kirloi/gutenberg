@@ -57,6 +57,38 @@ fn layers(h: &mut Harness<'static, Option<App>>) -> Vec<(String, gutenberg_core:
 }
 
 #[test]
+fn a_part_changes_in_every_letter_that_has_it() {
+    let mut h = boxes(&[(100.0, 0.0, 180.0, 500.0), (300.0, 0.0, 380.0, 500.0)]);
+    let ctx = h.ctx.clone();
+    crate::app::shut(&ctx, &["Points", "Corners", "Place", "Space around", "Layers"]);
+    app(&mut h).chosen = vec![0];
+    h.run_steps(3);
+    app(&mut h).put_on = "hm".into();
+    h.run_steps(2);
+    press(&mut h, "Put on these");
+    let at = |h: &mut Harness<'static, Option<App>>, c: char| outline::bounds(&app(h).project.layers[&c][0].outline()).unwrap();
+    assert_eq!(at(&mut h, 'm').x0, 100.0);
+    assert!(app(&mut h).project.layers[&'n'][0].tie.is_some());
+    // Pulled as a whole it moves here only.
+    let (from, to) = (spot(&mut h, 140.0, 250.0), spot(&mut h, 200.0, 250.0));
+    pull(&mut h, from, to);
+    let n = at(&mut h, 'n');
+    assert!(n.x0 > 130.0, "{n:?}");
+    assert_eq!(at(&mut h, 'm').x0, 100.0);
+    // Made wider, all are. One step back takes it from all of them.
+    let steps = app(&mut h).past.len();
+    app(&mut h).project.layers.get_mut(&'n').unwrap()[0] = { let mut l = app(&mut h).project.layers[&'n'][0].clone(); l.set(&outline::map(&l.outline(), |p| if p.x > n.x0 + 1.0 { (p.x + 30.0, p.y).into() } else { p })); l };
+    h.run_steps(3);
+    for c in "nhm".chars() { assert_eq!(at(&mut h, c).width(), 110.0, "{c}"); }
+    assert_eq!(app(&mut h).past.len(), steps + 1);
+    app(&mut h).undo();
+    h.run_steps(3);
+    for c in "nhm".chars() { assert_eq!(at(&mut h, c).width(), 80.0, "{c}"); }
+    press(&mut h, "Make it its own");
+    assert!(app(&mut h).project.layers[&'n'][0].tie.is_none() && app(&mut h).project.layers[&'m'][0].tie.is_some());
+}
+
+#[test]
 fn delete_takes_points_shapes_and_drawings() {
     let mut h = boxes(&[(0.0, 0.0, 100.0, 700.0), (200.0, 0.0, 300.0, 500.0), (400.0, 0.0, 500.0, 500.0)]);
     // Picked on the page, whatever is chosen, and gone with one key.
@@ -680,6 +712,16 @@ fn pictures() {
             shot(&mut h, &format!("trap-{name}"));
         }
     };
+    let shared = || {
+        let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+        let p = app(&mut h).new_project();
+        app(&mut h).make(p, Begin::Draw);
+        app(&mut h).letter = 'n';
+        app(&mut h).add_layer(path("Box", "M80 0 H165 V520 H80 Z"));
+        app(&mut h).add_layer(path("Path", "M165 330 C165 410 215 448 285 448 C355 448 395 405 395 325 V0 H480 V340 C480 460 410 532 305 532 C235 532 190 500 165 455 Z"));
+        app(&mut h).project.share('n', 1, &['h', 'm', 'm', 'u']);
+        shot(&mut h, "shared");
+    };
     let versions = || {
         for kind in gutenberg_core::effect::KINDS.into_iter().skip(1) {
             let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
@@ -788,6 +830,7 @@ fn pictures() {
         s.spawn(vectors);
         s.spawn(whole);
         s.spawn(versions);
+        s.spawn(shared);
         s.spawn(details);
         s.spawn(scratch);
         s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));

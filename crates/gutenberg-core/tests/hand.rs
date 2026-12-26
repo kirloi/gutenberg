@@ -219,3 +219,59 @@ fn nothing_kept_is_out_of_date() {
         for (c, g) in &slow.glyphs { for k in 0..3 { let (a, b) = (&g.masters[k], &f.glyphs[c].masters[k]); assert!(a.outline == b.outline && a.advance == b.advance && g.shift == f.glyphs[c].shift, "step {i}: {c}"); } }
     }
 }
+
+#[test]
+fn letters_share_their_parts() {
+    use gutenberg_core::{kurbo::BezPath, Layer, Line, Mode};
+    let part = |d: &str| Layer::new("Part", &outline::from_path(&BezPath::from_svg(d).unwrap()), Mode::Add);
+    let wide = |p: &Project, c: char, i: usize| { let b = outline::bounds(&p.layers[&c][i].outline()).unwrap(); (b.x0, b.x1) };
+    let mut p = Project::default();
+    p.layers.insert('n', vec![part("M50 0 H130 V500 H50 Z"), part("M130 400 C130 500 300 500 300 300 V0 H220 V300 C220 420 130 420 130 300 Z")]);
+    p.share('n', 0, &['h', 'm']);
+    p.share('n', 1, &['h', 'm', 'm', 'u']);
+    assert_eq!(p.parts.len(), 2);
+    let t = p.layers[&'n'][1].tie.unwrap().part;
+    assert_eq!(p.sharing(t), vec!['h', 'm', 'm', 'n', 'u']);
+
+    // Moving one, or turning it over, is only its own.
+    let step = |p: &mut Project, f: &dyn Fn(&mut Project)| { let was = p.clone(); f(p); p.follow(&was); };
+    let set = |p: &mut Project, c: char, i: usize, f: &dyn Fn(gutenberg_core::kurbo::Point) -> gutenberg_core::kurbo::Point, back: bool| { let l = &mut p.layers.get_mut(&c).unwrap()[i]; let o: Vec<_> = l.outline().iter().map(|k| { let k = k.map(f); if back { k.reversed() } else { k } }).collect(); l.set(&o); };
+    step(&mut p, &|p| set(p, 'm', 2, &|q| (q.x + 170.0, q.y).into(), false));
+    step(&mut p, &|p| set(p, 'u', 0, &|q| (430.0 - q.x, 500.0 - q.y).into(), false));
+    step(&mut p, &|p| set(p, 'h', 1, &|q| (430.0 - q.x, q.y).into(), true));
+    assert_eq!(p.layers[&'u'][0].tie.unwrap().flip, [true, true]);
+    assert_eq!(p.layers[&'h'][1].tie.unwrap().flip, [true, false]);
+    assert_eq!((wide(&p, 'm', 1), wide(&p, 'm', 2), wide(&p, 'n', 1)), ((130.0, 300.0), (300.0, 470.0), (130.0, 300.0)));
+
+    // A point pulled in one goes with all of them, each its own way round.
+    step(&mut p, &|p| set(p, 'n', 1, &|q| if q.x > 290.0 { (q.x + 20.0, q.y).into() } else { q }, false));
+    assert_eq!((wide(&p, 'm', 1), wide(&p, 'm', 2)), ((130.0, 320.0), (300.0, 490.0)));
+    assert_eq!((wide(&p, 'u', 0), wide(&p, 'h', 1)), ((110.0, 300.0), (110.0, 300.0)));
+    // And from one that was turned over.
+    step(&mut p, &|p| set(p, 'u', 0, &|q| if q.x < 115.0 { (q.x - 10.0, q.y).into() } else { q }, false));
+    assert_eq!((wide(&p, 'n', 1), wide(&p, 'm', 2), wide(&p, 'h', 1)), ((130.0, 330.0), (300.0, 500.0), (100.0, 300.0)));
+    // Both of m's stretched at once: they stay in their places, and the others follow the shape.
+    step(&mut p, &|p| for i in [1, 2] { set(p, 'm', i, &|q| (q.x * 1.1, q.y).into(), false) });
+    let (a, b, n) = (wide(&p, 'm', 1), wide(&p, 'm', 2), wide(&p, 'n', 1));
+    assert!((a.0 - 143.0).abs() < 0.1 && (b.0 - 330.0).abs() < 0.1 && (n.1 - n.0 - 220.0).abs() < 0.1, "{a:?} {b:?} {n:?}");
+    // What is done to a layer goes along as well, and a corner.
+    step(&mut p, &|p| p.layers.get_mut(&'h').unwrap()[0].grow = 6.0);
+    assert!("nhm".chars().all(|c| p.layers[&c][0].grow == 6.0));
+    step(&mut p, &|p| { let l = &mut p.layers.get_mut(&'n').unwrap()[0]; let mut o = l.outline(); o[0].nodes[0].soft = 20.0; l.set(&o); });
+    assert!("nhm".chars().all(|c| p.layers[&c][0].corners.len() == 1));
+    step(&mut p, &|p| p.layers.get_mut(&'m').unwrap()[0].line = Some(Line::default()));
+    assert!("nhm".chars().all(|c| p.layers[&c][0].line.is_some()));
+
+    // One that was let go stays as it is, and a file keeps all of it.
+    step(&mut p, &|p| p.layers.get_mut(&'u').unwrap()[0].tie = None);
+    let u = p.layers[&'u'].clone();
+    step(&mut p, &|p| set(p, 'n', 1, &|q| (q.x, q.y * 1.2).into(), false));
+    assert_eq!(p.layers[&'u'], u);
+    let mut again = Project::open(&p.save()).unwrap();
+    assert_eq!(again, p);
+    again.follow(&Project::default());
+    assert_eq!(again, p);
+    // With the last of its layers a part is gone too.
+    step(&mut p, &|p| for c in "nhm".chars() { p.layers.get_mut(&c).unwrap().truncate(1); });
+    assert_eq!(p.parts.len(), 1);
+}

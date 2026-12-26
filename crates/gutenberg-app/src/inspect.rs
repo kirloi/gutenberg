@@ -297,13 +297,25 @@ impl App {
             l.grow = l.grow.round();
             if let Some(mode) = hot { let mut k: Vec<Layer> = all.clone(); k[i].mode = mode; trial = Some(family::stack(start, &k, &mut vec![])); }
         }
+        if let Some(t) = self.project.layers.get(&c).and_then(|l| l.get(self.chosen[0])).and_then(|l| l.tie).filter(|_| !several) {
+            let all = self.project.sharing(t.part);
+            let mut others: Vec<char> = all.iter().copied().filter(|k| *k != c).collect();
+            others.dedup();
+            let here = all.iter().filter(|k| **k == c).count();
+            note(ui, &match (others.is_empty(), here) { (true, 1) => "A part that no other letter has by now.".into(), (true, n) => format!("A part that is in this letter {n} times. Change one and all change."), _ => format!("Shared with {}. Change one and all change. Where it stands, and which way it is flipped, is its own.", others.iter().map(char::to_string).collect::<Vec<_>>().join(" ")) });
+            if button(ui, "Make it its own", true).on_hover_text("It stays as it is, and no longer changes with the others.").clicked() { self.project.layers.get_mut(&c).unwrap()[self.chosen[0]].tie = None; }
+        }
+        heading(ui, "On other letters");
+        choice(ui, &mut self.together, &[(true, "Change together"), (false, "Copies")]);
         let mut put = false;
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.put_on).hint_text("HEFT").margin(egui::Margin::symmetric(12, 8)).desired_width(ui.available_width() - 150.0)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Letters to put it on"));
             put = button(ui, "Put on these", !self.put_on.trim().is_empty()).clicked();
         });
         if put {
-            let new: Vec<Layer> = self.chosen.iter().filter_map(|&k| self.project.layers.get(&c)?.get(k).cloned()).collect();
+            let on: Vec<char> = self.put_on.chars().filter(|k| !k.is_whitespace() && *k != c).collect();
+            if self.together { for &i in &self.chosen { self.project.share(c, i, &on); } self.put_on.clear(); }
+            let new: Vec<Layer> = self.chosen.iter().filter_map(|&k| self.project.layers.get(&c)?.get(k).cloned()).map(|l| Layer { tie: None, ..l }).collect();
             for k in std::mem::take(&mut self.put_on).chars().filter(|k| !k.is_whitespace() && *k != c) { self.project.layers.entry(k).or_default().extend(new.iter().cloned()); }
         }
         trial

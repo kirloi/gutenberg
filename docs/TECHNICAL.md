@@ -50,6 +50,10 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `edit.rs` holds what is in hand: the drawing, or any number of layers, with which contour is from which. The rest of the letter is there to see, to stop at and to pick. A click on the page only asks for another choice of layers (`Ask`); `layers.rs` makes it.
 - A shape goes when too few points are left to hold it, a layer with its last shape, and a drawing with its last contour.
 
+## Shared parts
+
+`share.rs`. A layer with a `tie` is a whole copy of a part in `Project::parts`, moved and perhaps flipped, so drawing, building and exporting need to know nothing about parts. `Project::follow` runs once a frame, before the undo step is made: it finds the layers that changed, and when a change is more than a move or a flip it becomes the part’s and is written to all the others. Turning a layer changes its shape, so that is handed on too. Contours are compared whatever point they begin at.
+
 ## Corners, lines and growing
 
 - A layer keeps the points as drawn. Beside them are its `corners` (contour, point, size, kind), a `line` and `grow`. `Layer::shape` puts them on, before the layer meets the others. Files without them open as before.
