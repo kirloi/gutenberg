@@ -1,5 +1,10 @@
 name: Build
-on: [push, workflow_dispatch]
+# A tag is always on a commit of main, which was built when it got there.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -15,6 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # What other people wrote changes only with Cargo.lock; without the same one, the last there was is a start.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
