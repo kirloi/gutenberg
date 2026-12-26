@@ -47,6 +47,9 @@ pub struct App {
     pub show: Show,
     pub find: String,
     /// In the inspector: what goes for every letter, in place of what is in hand.
+    /// The italics are looked at, and what they came to with the family of this round.
+    pub leaning: bool,
+    leant: Option<(u64, Family)>,
     /// The photo that is being traced.
     pub photo: Option<crate::tracing::Tracing>,
     pub styling: bool,
@@ -127,7 +130,7 @@ impl App {
         sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
         let guide = Family::build(&sample).expect("the sample has letters");
         let mut app = App {
-            start: None, over: None, guide, show: Show::All, find: String::new(), photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
+            start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
@@ -202,6 +205,16 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         { let f = platform::read(_path); if f.is_err() { self.settings.recent.retain(|p| p != _path); } let _ = self.files.0.send(f); }
     }
+
+    /// Puts the italics in the family's place while a page is drawn that shows them, and gives back what was there.
+    pub fn lean(&mut self) -> Option<Family> {
+        if !self.leaning || !self.project.italic.on { return None; }
+        let f = self.family.as_ref()?;
+        if self.leant.as_ref().is_none_or(|l| l.0 != self.round) { self.leant = Some((self.round, f.leaning(&self.project.italic))); }
+        let (_, l) = self.leant.take()?;
+        self.family.replace(l)
+    }
+    pub fn upright(&mut self, was: Option<Family>) { if let Some(f) = was { if let Some(l) = self.family.replace(f) { self.leant = Some((self.round, l)); } } }
 
     /// The weights to go through here: those of the family, and the ones that are worked on by hand.
     pub fn stops(&self) -> Vec<f64> {
@@ -333,7 +346,9 @@ impl App {
         let mut all = vec![];
         for kind in KINDS.into_iter().filter(|k| self.project.made.contains(k) || self.project.made.is_empty() && *k == Kind::Plain) {
             let name = if kind == Kind::Plain { name.to_string() } else { format!("{name} {}", kind.name()) };
-            all.extend(self.pack_one(&f.version(kind), &name)?);
+            let f = f.version(kind);
+            all.extend(self.pack_one(&f, &name)?);
+            if self.project.italic.on { all.extend(self.pack_one(&f.leaning(&self.project.italic), &name)?); }
         }
         Ok(all)
     }
@@ -344,8 +359,8 @@ impl App {
         let ext = if self.format == Format::Ttf { "ttf" } else { "woff2" };
         let pack = |b: Vec<u8>| if self.format == Format::Ttf { Ok(b) } else { font::woff2(&b) };
         match self.what {
-            What::One if f.weights.len() > 1 && f.kind == Kind::Plain => Ok(vec![(format!("{ps}-Variable.{ext}"), pack(font::variable(f, &info)?)?)]),
-            _ => WEIGHTS.iter().filter(|w| f.weights.contains(&w.1)).map(|(style, w, _)| Ok((format!("{ps}-{style}.{ext}"), pack(font::fixed(f, &info, *w)?)?))).collect(),
+            What::One if f.weights.len() > 1 && f.kind == Kind::Plain => Ok(vec![(format!("{ps}-Variable{}.{ext}", if f.italic.is_some() { "Italic" } else { "" }), pack(font::variable(f, &info)?)?)]),
+            _ => WEIGHTS.iter().filter(|w| f.weights.contains(&w.1)).map(|(style, w, _)| Ok((format!("{ps}-{}.{ext}", match (f.italic.is_some(), *style) { (false, s) => s.to_string(), (true, "Regular") => "Italic".into(), (true, s) => format!("{s}Italic") }), pack(font::fixed(f, &info, *w)?)?))).collect(),
         }
     }
 }
@@ -410,10 +425,12 @@ pub fn line(ui: &mut Ui, f: &Family, words: &str, weight: f64, align: f64, ink: 
     let m = &f.metrics;
     let ink_box: KRect = path.bounding_box();
     let (up, down) = (ink_box.y1.max(m.cap), (-ink_box.y0).max(-m.descender));
-    let widest = f.weights.iter().map(|w| width(*w as f64)).fold(x, f64::max);
+    // What leans hangs out of its own width at both ends.
+    let out = if f.italic.is_some() { m.ascender.max(m.cap) * f.italic.unwrap_or(0.0).to_radians().tan() * 0.5 } else { 0.0 };
+    let widest = f.weights.iter().map(|w| width(*w as f64)).fold(x, f64::max) + out * 2.0;
     let size = (r.width() as f64 / widest).min(r.height() as f64 / (up + down)) * 1000.0;
     let k = size / 1000.0;
-    let left = if align > 0.5 { (r.width() as f64 - x * k) / 2.0 } else { 0.0 };
+    let left = if align > 0.5 { (r.width() as f64 - x * k) / 2.0 } else { out * k };
     let base = (r.height() as f64 + (up - down) * k) / 2.0;
     draw::fill(ui.painter(), r.expand(12.0), &(draw::to_screen(vec2(left as f32 + 12.0, base as f32 + 12.0), size as f32) * path), ink);
 }

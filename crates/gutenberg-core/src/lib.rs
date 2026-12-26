@@ -4,6 +4,7 @@ pub mod details;
 pub mod effect;
 pub mod family;
 pub mod font;
+pub mod italic;
 pub mod kerning;
 pub mod names;
 pub mod outline;

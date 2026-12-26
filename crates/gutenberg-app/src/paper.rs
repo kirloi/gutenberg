@@ -85,6 +85,7 @@ impl App {
                 if t.page != Page::Sizes { fader(ui, "Size", &format!("{:.1} pt", t.size), &mut t.size, 6.0..=24.0, 11.0, 34.0); t.size = (t.size * 2.0).round() / 2.0; }
                 fader(ui, "Line height", &percent(t.leading), &mut t.leading, 1.0..=2.0, 1.4, 34.0);
             }
+            if self.project.italic.on { choice(ui, &mut self.leaning, &[(false, "Upright"), (true, "Italic")]); }
             choice(ui, &mut t.night, &[(false, "Black on white"), (true, "White on black")]);
             heading(ui, "Save");
             choice(ui, &mut t.all, &[(true, "All pages"), (false, "This page")]);

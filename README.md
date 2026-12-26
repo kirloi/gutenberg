@@ -32,6 +32,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **Kerning by itself.** Every pair is kerned by how its letters meet, and follows them when they change. Set the ones your eye disagrees with, and those stay yours.
 - **From paper.** Photograph letters drawn on paper, or open a scan, as a JPG or PNG. The light is evened out, the page turned level, and every letter becomes a shape with points in its corners and where its curves turn, to name and to edit.
 - **Checks.** Finds a stem of 82 where the others have 80, feet just off the line, kinks in curves, uneven room and letters that touch. Each is shown where it is, and put right with a click, or left as you meant it.
+- **Italics.** Slanted as far as you like, with every curve corrected so that round letters don’t look pushed over, in every weight. Exported beside the upright fonts, and named so that apps find them.
 - **On paper.** The Test page sets your font as real text, in many sizes, in every weight, or letter by letter between n and o, in English, Portuguese or your own words. Save it as a PDF to print, or as pictures.
 - **Accents built.** Draw ´ \` ^ ~ ¨ ¸ once and get á, ã, ç and the others.
 - **Export** one variable font or one font per weight, in one width or three, as TTF or WOFF2.
@@ -44,7 +45,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 
 ## Not there yet
 
-Strokes that change thickness along the way, italics, scripts, width as an axis of the variable font, and a Mac app made only for the Mac. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
+Strokes that change thickness along the way, italics with shapes of their own, scripts, width as an axis of the variable font, and a Mac app made only for the Mac. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
 
 ## Run it
 

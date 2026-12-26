@@ -221,6 +221,7 @@ impl App {
 
     fn stage(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
         if phone { let b = brand(ui); ui.painter().rect_filled(stage, 0.0, b.hero); }
+        let was = if matches!(self.tab, Tab::Family | Tab::Test) { self.lean() } else { None };
         match self.tab {
             _ if self.photo.is_some() => self.tracing(ui, stage, side, phone),
             _ if !self.loose.is_empty() => self.naming(ui, stage, side, phone),
@@ -231,6 +232,7 @@ impl App {
             Tab::Test => self.testing(ui, stage, side),
             Tab::Export => self.export(ui, stage, side, phone),
         }
+        self.upright(was);
     }
 
     fn thumb_bar(&mut self, ui: &mut Ui, r: Rect) {

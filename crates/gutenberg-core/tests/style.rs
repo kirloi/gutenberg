@@ -347,3 +347,52 @@ fn pages_to_test_a_font_by() {
     let table = &text[text.rfind("xref\n0 ").unwrap()..];
     for (i, l) in table.lines().skip(3).take_while(|l| l.ends_with("n ")).enumerate() { let at: usize = l[..10].parse().unwrap(); assert!(text[at..].starts_with(&format!("{} 0 obj", i + 1))); }
 }
+
+#[test]
+fn italics_lean_without_looking_pushed_over() {
+    use gutenberg_core::italic::Italic;
+    use gutenberg_core::kurbo::Vec2;
+    use gutenberg_core::outline::Ink;
+    let mut p = sample();
+    p.kerning.set("AV", 2, -80.0);
+    let f = Family::build(&p).unwrap();
+    // How thick a round letter is up on the right and up on the left, from its middle outwards.
+    let thick = |f: &Family, c: char, w: f64| {
+        let s = f.glyphs[&c].at(w);
+        let b = outline::bounds(&s.outline).unwrap();
+        let ink = Ink::new(&s.outline);
+        [45.0f64, 135.0].map(|a| { let d = Vec2::from_angle(a.to_radians()); let a = ink.ray(b.center(), d).unwrap(); ink.ray(b.center() + d * (a + 1.0), d).unwrap() + 1.0 })
+    };
+    let t = std::time::Instant::now();
+    let good = f.leaning(&Italic { on: true, angle: 12.0, curves: 1.0 });
+    println!("leaned in {:?}", t.elapsed());
+    let plain = f.leaning(&Italic { on: true, angle: 12.0, curves: 0.0 });
+    for w in [200.0, 400.0, 900.0] { for c in ['o', 'O'] {
+        let [up, [a, b], [x, y]] = [&f, &plain, &good].map(|f| thick(f, c, w));
+        println!("{c} {w}: upright {up:.1?}, slanted {a:.1} {b:.1}, corrected {x:.1} {y:.1}");
+        assert!((a / b - 1.0).abs() > 0.12, "slanted {a} {b}");
+        assert!((x / y - 1.0).abs() < (a / b - 1.0).abs() * 0.45, "{c} {w}: {x} {y}");
+    } }
+    // As many points in every weight, the same room, and stems as thick as they were.
+    for (c, g) in &good.glyphs {
+        for k in 0..3 { let (a, b) = (&g.masters[k], &f.glyphs[c].masters[k]); assert_eq!(a.advance, b.advance); assert!(a.outline.iter().zip(&b.outline).all(|(a, b)| a.len() == b.len())); assert!(a.outline.iter().flat_map(|c| &c.nodes).all(|n| n.p.is_finite())); }
+        assert!((0.8..1.25).contains(&(g.masters[1].outline.iter().map(|c| c.area()).sum::<f64>() / f.glyphs[c].masters[1].outline.iter().map(|c| c.area()).sum::<f64>().max(1.0)).max(if g.masters[1].outline.is_empty() { 1.0 } else { 0.0 })), "{c}");
+    }
+    assert_eq!(good.kern('A', 'V', 400.0), -80.0);
+    // In the file: what it is called, and that it leans.
+    use write_fonts::read::{FontRef, TableProvider};
+    let info = font::Info { name: "Lean", designer: "" };
+    for (w, one, two, whole) in [(400, "Lean", "Italic", "Lean Italic"), (700, "Lean", "Bold Italic", "Lean Bold Italic"), (300, "Lean Light", "Italic", "Lean Light Italic")] {
+        let b = font::fixed(&good, &info, w).unwrap();
+        let r = FontRef::new(&b).unwrap();
+        let name = r.name().unwrap();
+        let text = |id: u16| name.name_record().iter().find(|n| n.name_id().to_u16() == id).map(|n| n.string(name.string_data()).unwrap().chars().collect::<String>()).unwrap();
+        assert_eq!([text(1), text(2), text(4)], [one, two, whole]);
+        assert_eq!(r.post().unwrap().italic_angle().to_f64(), -12.0);
+        let (sel, mac) = (r.os2().unwrap().fs_selection().bits(), r.head().unwrap().mac_style().bits());
+        assert_eq!((sel & 1, sel >> 6 & 1, mac & 3), (1, 0, if w == 700 { 3 } else { 2 }));
+    }
+    let v = font::variable(&good, &info).unwrap();
+    let r = FontRef::new(&v).unwrap();
+    assert_eq!(r.stat().unwrap().design_axes().unwrap().len(), 2);
+}

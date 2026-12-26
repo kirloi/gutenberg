@@ -111,6 +111,8 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     let range = Range::of(f);
     let number = weight.unwrap_or(range.home);
     let style = WEIGHTS.iter().find(|w| w.1 == number).map_or("Regular", |w| w.0);
+    let italic = f.italic.is_some();
+    let slope = f.italic.unwrap_or(0.0);
     let blank = notdef(f);
     // .notdef first, then by code point.
     let glyphs: Vec<(Option<char>, &Glyph)> = f.glyphs.iter().map(|(c, g)| (Some(*c), g)).collect();
@@ -158,13 +160,13 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     let head = Head {
         font_revision: Fixed::from_f64(0.1), units_per_em: UPM as u16, flags: write_fonts::tables::head::Flags::from_bits_truncate(0b11),
         x_min: all.x0 as i16, y_min: all.y0 as i16, x_max: all.x1 as i16, y_max: all.y1 as i16,
-        mac_style: write_fonts::tables::head::MacStyle::from_bits_truncate((number == 700) as u16),
+        mac_style: write_fonts::tables::head::MacStyle::from_bits_truncate((number == 700) as u16 | (italic as u16) << 1),
         lowest_rec_ppem: 6, index_to_loc_format: loca_format as i16, ..Default::default()
     };
     let hhea = Hhea {
         ascender: FWord::new(up), descender: FWord::new(down), line_gap: FWord::new(0), advance_width_max: UfWord::new(wide),
         min_left_side_bearing: FWord::new(min_l), min_right_side_bearing: FWord::new(min_r), x_max_extent: FWord::new(all.x1 as i16),
-        caret_slope_rise: 1, caret_slope_run: 0, caret_offset: 0, number_of_h_metrics: count,
+        caret_slope_rise: if italic { 1000 } else { 1 }, caret_slope_run: (slope.to_radians().tan() * 1000.0).round() as i16, caret_offset: 0, number_of_h_metrics: count,
     };
     let maxp = Maxp {
         num_glyphs: count, max_points: Some(points as u16), max_contours: Some(contours as u16), max_composite_points: Some(0), max_composite_contours: Some(0),
@@ -178,7 +180,7 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     })).map_err(bad)?;
     let codes = || f.glyphs.keys().map(|c| *c as u32);
     let average = metrics.iter().map(|m| m.advance as u32).sum::<u32>() / count as u32;
-    let selection = match weight { Some(700) => 0b10_0000, _ if number == 400 => 0b100_0000, _ => 0 } | 0b1000_0000;
+    let selection = match weight { Some(700) => 0b10_0000, _ if number == 400 && !italic => 0b100_0000, _ => 0 } | 0b1000_0000 | italic as u16;
     let r = |v: f64| v.round() as i16;
     let os2 = Os2 {
         x_avg_char_width: average as i16, us_weight_class: number, us_width_class: 5, fs_type: 0,
@@ -194,6 +196,7 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     };
     let order: Vec<String> = std::iter::once(".notdef".to_string()).chain(f.glyphs.keys().map(|c| names::of(*c))).collect();
     let mut post = Post::new_v2(order.iter().map(String::as_str));
+    post.italic_angle = Fixed::from_f64(-slope);
     post.underline_position = FWord::new(-120);
     post.underline_thickness = FWord::new(r(m.bar));
 
@@ -201,19 +204,24 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     let family = if info.name.trim().is_empty() { "Untitled" } else { info.name.trim() };
     let ps = file_name(family);
     let basic = matches!(number, 400 | 700);
+    // Beside each weight its italic. The Regular's is only called Italic.
+    let called = |w: &str| match (italic, w) { (false, w) => spaced(w), (true, "Regular") => "Italic".into(), (true, w) => format!("{} Italic", spaced(w)) };
+    let short: String = called(style).chars().filter(|c| *c != ' ').collect();
     let mut texts: Vec<(u16, String)> = vec![
-        (1, if basic { family.into() } else { format!("{family} {}", spaced(style)) }), (2, if number == 700 { "Bold".into() } else { "Regular".into() }),
-        (3, format!("0.1;{ps}-{style}")), (4, if number == 400 { family.to_string() } else { format!("{family} {}", spaced(style)) }), (5, "Version 0.100".into()), (6, format!("{ps}-{style}")),
+        (1, if basic { family.into() } else { format!("{family} {}", spaced(style)) }), (2, match (number, italic) { (700, true) => "Bold Italic", (700, false) => "Bold", (_, true) => "Italic", _ => "Regular" }.into()),
+        (3, format!("0.1;{ps}-{short}")), (4, if number == 400 && !italic { family.to_string() } else { format!("{family} {}", called(style)) }), (5, "Version 0.100".into()), (6, format!("{ps}-{short}")),
     ];
     if !info.designer.trim().is_empty() { texts.push((9, info.designer.trim().into())); }
-    if !basic { texts.push((16, family.into())); texts.push((17, spaced(style))); }
+    if !basic { texts.push((16, family.into())); texts.push((17, called(style))); }
 
     let mut font = FontBuilder::new();
     if weight.is_none() {
-        texts.push((25, ps.clone()));
+        texts.push((25, format!("{ps}{}", if italic { "Italic" } else { "" })));
         texts.push((256, "Weight".into()));
         let chosen: Vec<_> = WEIGHTS.iter().filter(|w| f.weights.contains(&w.1)).collect();
-        for (i, w) in chosen.iter().enumerate() { texts.push((257 + i as u16, spaced(w.0))); }
+        for (i, w) in chosen.iter().enumerate() { texts.push((257 + i as u16, called(w.0))); }
+        // In a list of what a family has, the weight and the slant are said apart.
+        if italic { texts.push((280, "Italic".into())); for (i, w) in chosen.iter().enumerate() { texts.push((281 + i as u16, spaced(w.0))); } }
         let wght = Tag::new(b"wght");
         let axis = VariationAxisRecord { axis_tag: wght, min_value: Fixed::from_i32(range.low.into()), default_value: Fixed::from_i32(range.home.into()), max_value: Fixed::from_i32(range.high.into()), flags: 0, axis_name_id: NameId::new(256) };
         let instances = chosen.iter().enumerate().map(|(i, w)| InstanceRecord { subfamily_name_id: NameId::new(257 + i as u16), flags: 0, coordinates: vec![Fixed::from_i32(w.1 as i32)], post_script_name_id: None }).collect();
@@ -224,11 +232,13 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
         if range.high == range.home { maps.push((1.0, 1.0)); }
         let maps = maps.into_iter().map(|(a, b)| AxisValueMap::new(F2Dot14::from_f32(a as f32), F2Dot14::from_f32(b as f32))).collect();
         font.add_table(&Avar::new(vec![SegmentMaps::new(maps)])).map_err(bad)?;
-        let values = chosen.iter().enumerate().map(|(i, w)| {
+        let mut values = chosen.iter().enumerate().map(|(i, w)| {
             let flags = if w.1 == 400 { AxisValueTableFlags::ELIDABLE_AXIS_VALUE_NAME } else { AxisValueTableFlags::empty() };
-            OffsetMarker::new(AxisValue::format_1(0, flags, NameId::new(257 + i as u16), Fixed::from_i32(w.1 as i32)))
+            OffsetMarker::new(AxisValue::format_1(0, flags, NameId::new(if italic { 281 } else { 257 } + i as u16), Fixed::from_i32(w.1 as i32)))
         }).collect::<Vec<_>>();
-        let stat = Stat { design_axes: vec![AxisRecord::new(wght, NameId::new(256), 0)].into(), offset_to_axis_values: Some(values).into(), elided_fallback_name_id: Some(NameId::new(if basic { 2 } else { 17 })) };
+        let mut axes = vec![AxisRecord::new(wght, NameId::new(256), 0)];
+        if italic { axes.push(AxisRecord::new(Tag::new(b"ital"), NameId::new(280), 1)); values.push(OffsetMarker::new(AxisValue::format_1(1, AxisValueTableFlags::empty(), NameId::new(280), Fixed::from_i32(1)))); }
+        let stat = Stat { design_axes: axes.into(), offset_to_axis_values: Some(values).into(), elided_fallback_name_id: Some(NameId::new(if basic { 2 } else { 17 })) };
         font.add_table(&stat).map_err(bad)?;
         let variations = cuts.iter().enumerate().map(|(i, c)| {
             let all = |c: &Cut| -> Vec<(i32, i32)> {

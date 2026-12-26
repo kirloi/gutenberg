@@ -92,6 +92,7 @@ pub fn page(f: &Family, labels: &Family, look: &Look, page: Page) -> Vec<Row> {
     let mut s = Sheet { f, labels, look, rows: vec![] };
     let (w, bottom) = (PAPER.0 - EDGE * 2.0, PAPER.1 - EDGE);
     let weight = WEIGHTS.iter().find(|k| k.1 as f64 == look.weight).map_or(format!("{:.0}", look.weight), |k| k.0.replace("Extra", "Extra ").replace("Semi", "Semi "));
+    let weight = match (f.italic.is_some(), weight.as_str()) { (true, "Regular") => "Italic".into(), (true, w) => format!("{w} Italic"), _ => weight };
     s.label(&format!("{}, {}", look.name, if page == Page::Weights { "every weight".into() } else { weight }), EDGE, EDGE - 12.0);
     let point = |v: f64| if (v - v.round()).abs() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}") };
     match page {

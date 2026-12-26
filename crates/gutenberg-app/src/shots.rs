@@ -755,6 +755,24 @@ fn pictures() {
         app(&mut h).space.go_to('T', 'e');
         shot(&mut h, "kern-suggested");
     };
+    let italics = || {
+        let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+        app(&mut h).project.italic.on = true;
+        app(&mut h).leaning = true;
+        app(&mut h).words = "Hamburgo".into();
+        app(&mut h).go(Tab::Family);
+        shot(&mut h, "italic");
+        app(&mut h).project.italic.angle = 14.0;
+        app(&mut h).words = "oOsSgB8".into();
+        app(&mut h).weight = 900.0;
+        shot(&mut h, "italic-round");
+        app(&mut h).project.italic.curves = 0.0;
+        shot(&mut h, "italic-round-slanted-only");
+        app(&mut h).project.italic = gutenberg_core::italic::Italic { on: true, ..Default::default() };
+        app(&mut h).weight = 400.0;
+        app(&mut h).go(Tab::Test);
+        shot(&mut h, "italic-test");
+    };
     let shared = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         let p = app(&mut h).new_project();
@@ -874,6 +892,7 @@ fn pictures() {
         s.spawn(whole);
         s.spawn(versions);
         s.spawn(shared);
+        s.spawn(italics);
         s.spawn(suggested);
         s.spawn(photo);
         s.spawn(checks);
@@ -995,4 +1014,24 @@ fn suggested_pairs_become_yours_when_pulled() {
     app(&mut h).undo();
     h.run_steps(3);
     assert_eq!(now(&mut h), hinted - 10.0);
+}
+
+#[test]
+fn italics_come_beside_the_upright_letters() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+    app(&mut h).go(Tab::Family);
+    h.run_steps(3);
+    h.get_by_label("Italics").click();
+    h.run_steps(3);
+    assert!(app(&mut h).leaning && app(&mut h).project.italic.on);
+    // Drawing stays upright, whatever is looked at.
+    assert!(app(&mut h).family.as_ref().unwrap().italic.is_none());
+    app(&mut h).project.weights = vec![400, 700];
+    app(&mut h).what = crate::app::What::All;
+    h.run_steps(3);
+    let names = |h: &mut Harness<'static, Option<App>>| app(h).files_out().unwrap().into_iter().map(|f| f.0).collect::<Vec<_>>();
+    assert_eq!(names(&mut h), ["SampleSans-Regular.ttf", "SampleSans-Bold.ttf", "SampleSans-Italic.ttf", "SampleSans-BoldItalic.ttf"]);
+    app(&mut h).what = crate::app::What::One;
+    assert_eq!(names(&mut h), ["SampleSans-Variable.ttf", "SampleSans-VariableItalic.ttf"]);
+    for t in Tab::ALL { app(&mut h).go(t); h.run_steps(2); }
 }

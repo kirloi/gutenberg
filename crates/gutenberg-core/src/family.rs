@@ -74,6 +74,7 @@ pub struct Project {
     /// What the checks found and was meant to be so.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub leave: BTreeSet<String>,
+    pub italic: crate::italic::Italic,
     /// Letters that leave a detail out.
     pub without: BTreeMap<char, Without>,
     /// Letters with a detail of their own.
@@ -178,7 +179,7 @@ impl Default for Project {
     fn default() -> Self {
         Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
-            leave: BTreeSet::new(), thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
+            leave: BTreeSet::new(), italic: Default::default(), thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
             layers: BTreeMap::new(), parts: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(), effects: Effects::default(), seen: Kind::Plain, made: [Kind::Plain].into(),
@@ -310,13 +311,14 @@ impl Glyph {
 
 #[derive(Clone, Debug)]
 pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, /// What was set by hand, and what is suggested for the rest.
-    pub kerning: Kerning, pub suggested: crate::suggest::Suggested, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
+    pub kerning: Kerning, pub suggested: crate::suggest::Suggested, /// How far it leans, in degrees, when these are the italics.
+    pub italic: Option<f64>, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
     pub drawn: BTreeMap<char, Outline>,
     /// The weights to make fonts of, by number.
     pub weights: Vec<u16>, pub wanted: Wanted, work: Work,
     /// The version its letters are shown and made in.
     pub kind: Kind, pub effects: Effects, /// How thick the thinner strokes are in the three masters.
-    strokes: [f64; 3], versions: Versions }
+    pub(crate) strokes: [f64; 3], versions: Versions }
 
 /// Letters of a version, by letter and weight, each beside the plain one it was made from. Cutting shapes takes
 /// too long to do again in every frame.
@@ -453,7 +455,7 @@ impl Family {
         let strokes = [(thin.stem, bars[0]), (1.0, bars[1]), (heavy.stem, bars[2])].map(|(s, b)| (metrics.stem * s).min(b));
         // Those of the family before still count for every letter that is as it was.
         let versions = older.filter(|f| f.kind == project.seen && f.effects == project.effects && f.strokes == strokes).map(|f| f.versions.clone()).unwrap_or_default();
-        let mut family = Family { kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: Kerning::default(), suggested: older.map(|f| f.suggested.clone()).unwrap_or_default(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } };
+        let mut family = Family { italic: None, kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: Kerning::default(), suggested: older.map(|f| f.suggested.clone()).unwrap_or_default(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } };
         family.kern_by(project);
         Some(family)
     }

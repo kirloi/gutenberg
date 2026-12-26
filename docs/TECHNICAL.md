@@ -72,6 +72,10 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
 
+## Italics
+
+`italic.rs` slants each of the three masters and then corrects it. Where an edge runs along a way that the slant stretches, the stroke there gets thinner, and where it is pressed together, thicker. How much is known from the direction alone, and how thick the stroke was is measured across it. Each edge goes back by half of the difference, points move with the edges at both sides of them, and handles get longer or shorter so that the middle of a curve gets there too. No point is added, so italics can vary like the upright letters. Room and kerning stay as they are. In the font they are a family of their own that names itself as the italic of the other: name table, OS/2, head, post, caret and STAT.
+
 ## Suggested kerning
 
 `suggest.rs` measures the white between two letters in rows of 20 units, where white close by counts for more and white farther off than a room inside n counts no more. A pair is moved until it has the white its letters have beside a straight one, some of the way, and never nearer than about three quarters of that room. The four numbers in it were fitted to the kerning of fourteen open families. On the pairs that matter no kerning is 24 units off, this is 14, and the designers are 10 off from their own middle. Inter wasn’t among them, and comes out at AV −64 for its −68, To −73 for −78, LT −88 for −96. Hyphens and colons came out worse than without, so they are left alone. Only what is set by hand is in the project; the rest is worked out again when a letter changes, for its own pairs.

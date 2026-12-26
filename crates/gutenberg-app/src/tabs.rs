@@ -365,6 +365,7 @@ impl App {
         place(ui, "family", side, |ui| { choice(ui, &mut self.styling, &[(false, "Family"), (true, "Every letter")]); scroll(ui, "family", |ui| {
             if self.styling { return self.style(ui); }
             field(ui, "Words to look at", &mut self.words, "Hamburgo");
+            self.italics(ui);
             // Only the ends that the chosen weights lean on.
             let (light, heavy) = (self.project.weights.iter().any(|w| *w < 400), self.project.weights.iter().any(|w| *w > 400));
             if !light && !heavy { return note(ui, "Regular is as you drew it. Choose more weights at any time."); }
@@ -375,11 +376,25 @@ impl App {
         }); });
     }
 
+    /// Italics beside the upright letters: whether, how far, and which of both to look at.
+    fn italics(&mut self, ui: &mut Ui) {
+        let i = &mut self.project.italic;
+        let was = i.on;
+        if section(ui, "Italics", Some(&mut i.on)) {
+            if i.on && !was { self.leaning = true; }
+            choice(ui, &mut self.leaning, &[(false, "Upright"), (true, "Italic")]);
+            fader(ui, "Slant", &format!("{:.1}°", i.angle), &mut i.angle, 2.0..=20.0, 9.0, 36.0);
+            fader(ui, "Correct the curves", &percent(i.curves), &mut i.curves, 0.0..=1.5, 1.0, 36.0);
+            note(ui, "Slanting alone makes an o fat on one side and thin on the other. This puts it right, in every weight. They are exported beside the upright ones.");
+        }
+    }
+
     /// The narrow and the wide family, made again when something changed and the hand is off it.
     fn build_widths(&mut self, ui: &Ui) {
-        let p = &self.project;
+        let leaning = self.leaning && self.project.italic.on;
+        let p = &Project { italic: gutenberg_core::italic::Italic { on: leaning, ..self.project.italic }, ..self.project.clone() };
         if self.others.as_ref().is_some_and(|o| o.0 == *p) || (self.others.is_some() && ui.input(|i| i.pointer.any_down())) { return; }
-        let make = |k: f64| Family::build(&Project { width: p.width * k, ..p.clone() });
+        let make = |k: f64| Family::build(&Project { width: p.width * k, ..p.clone() }).map(|f| if leaning { f.leaning(&p.italic) } else { f });
         self.others = make(NARROW).zip(make(WIDE)).map(|(a, b)| (p.clone(), [a, b]));
     }
 
@@ -441,6 +456,7 @@ impl App {
                 let w = (ui.available_width() - 12.0) / 3.0;
                 for k in row { let on = self.project.made.contains(k); if tile(ui, k.name(), on, w).clicked() { if !on { self.project.made.insert(*k); } else if self.project.made.len() > 1 { self.project.made.remove(k); } } }
             }); }
+            if self.project.italic.on { note(ui, "With italics, set on the Family page."); }
             if weights.len() > 1 && self.what == What::One && self.project.made.iter().any(|k| *k != Kind::Plain) { note(ui, "Only Plain can be variable. The others come as one font for each weight."); }
             if phone { weight_picker(ui, &mut self.project.weights); choice(ui, &mut self.project.widths, &[(false, "One width"), (true, "Three widths")]); }
             choice(ui, &mut self.format, &[(Format::Ttf, "TTF, for apps"), (Format::Woff2, "WOFF2, for sites")]);
