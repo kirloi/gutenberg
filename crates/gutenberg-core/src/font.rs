@@ -1,7 +1,7 @@
 //! Font files: one TTF per weight, and one variable TTF with all of them.
 
-use crate::family::{Family, Glyph, Shape, UPM, WEIGHTS};
-use crate::kerning::{letters, REGULAR};
+use crate::family::{position, Family, Glyph, Shape, UPM, WEIGHTS};
+use crate::kerning::letters;
 use crate::names;
 use kurbo::{cubics_to_quadratic_splines, BezPath, Point};
 use write_fonts::tables::{
@@ -71,8 +71,28 @@ pub struct Info<'a> { pub name: &'a str, pub designer: &'a str }
 
 /// One weight, 200 to 900, as a TTF.
 pub fn fixed(f: &Family, info: &Info, weight: u16) -> Result<Vec<u8>, Error> { write(f, info, Some(weight)) }
-/// Every weight in one TTF.
-pub fn variable(f: &Family, info: &Info) -> Result<Vec<u8>, Error> { write(f, info, None) }
+/// Every weight of the family in one TTF. With a single weight there is nothing to vary, so it is a plain font.
+pub fn variable(f: &Family, info: &Info) -> Result<Vec<u8>, Error> { write(f, info, if let [one] = f.weights[..] { Some(one) } else { None }) }
+
+/// From the lightest to the heaviest weight of a family. A variable font starts at the Regular, or as near to it as it goes.
+struct Range { low: u16, home: u16, high: u16 }
+
+impl Range {
+    fn of(f: &Family) -> Range {
+        let (low, high) = (f.weights.first().copied().unwrap_or(400), f.weights.last().copied().unwrap_or(400));
+        Range { low, home: 400.clamp(low, high), high }
+    }
+    /// The eight weights that fall inside, chosen or not: between them the mix changes pace.
+    fn stops(&self) -> Vec<u16> { WEIGHTS.iter().map(|w| w.1).filter(|w| (self.low..=self.high).contains(w)).collect() }
+    /// From -1 to 1, evenly by number.
+    fn even(&self, w: u16) -> f64 { self.share(w, |w| w as f64) }
+    /// The same by how much of the change a weight takes.
+    fn mixed(&self, w: u16) -> f64 { self.share(w, |w| position(w as f64)) }
+    fn share(&self, w: u16, at: impl Fn(u16) -> f64) -> f64 {
+        let d = at(w) - at(self.home);
+        match w.cmp(&self.home) { std::cmp::Ordering::Less => d / (at(self.home) - at(self.low)), std::cmp::Ordering::Equal => 0.0, std::cmp::Ordering::Greater => d / (at(self.high) - at(self.home)) }
+    }
+}
 pub fn woff2(ttf: &[u8]) -> Result<Vec<u8>, Error> { ttf2woff2::encode(ttf, ttf2woff2::BrotliQuality::default()).map_err(bad) }
 
 /// Letters, digits and spaces; a font's PostScript name takes nothing else.
@@ -86,7 +106,8 @@ fn spaced(style: &str) -> String {
 }
 
 fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error> {
-    let number = weight.unwrap_or(400);
+    let range = Range::of(f);
+    let number = weight.unwrap_or(range.home);
     let style = WEIGHTS.iter().find(|w| w.1 == number).map_or("Regular", |w| w.0);
     let blank = notdef(f);
     // .notdef first, then by code point.
@@ -97,7 +118,7 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
         for (_, g) in &glyphs { cuts.push(cut(&[&g.at(number as f64)])?); }
     } else {
         cuts.push(cut(&[&blank, &blank, &blank])?);
-        for (_, g) in &glyphs { cuts.push(cut(&[&g.masters[1], &g.masters[0], &g.masters[2]])?); }
+        for (_, g) in &glyphs { cuts.push(cut(&[&g.at(range.home as f64), &g.at(range.low as f64), &g.at(range.high as f64)])?); }
     }
 
     let mut builder = GlyfLocaBuilder::new();
@@ -189,21 +210,23 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     if weight.is_none() {
         texts.push((25, ps.clone()));
         texts.push((256, "Weight".into()));
-        for (i, w) in WEIGHTS.iter().enumerate() { texts.push((257 + i as u16, spaced(w.0))); }
+        let chosen: Vec<_> = WEIGHTS.iter().filter(|w| f.weights.contains(&w.1)).collect();
+        for (i, w) in chosen.iter().enumerate() { texts.push((257 + i as u16, spaced(w.0))); }
         let wght = Tag::new(b"wght");
-        let axis = VariationAxisRecord { axis_tag: wght, min_value: Fixed::from_i32(200), default_value: Fixed::from_i32(400), max_value: Fixed::from_i32(900), flags: 0, axis_name_id: NameId::new(256) };
-        let instances = WEIGHTS.iter().enumerate().map(|(i, w)| InstanceRecord { subfamily_name_id: NameId::new(257 + i as u16), flags: 0, coordinates: vec![Fixed::from_i32(w.1 as i32)], post_script_name_id: None }).collect();
+        let axis = VariationAxisRecord { axis_tag: wght, min_value: Fixed::from_i32(range.low.into()), default_value: Fixed::from_i32(range.home.into()), max_value: Fixed::from_i32(range.high.into()), flags: 0, axis_name_id: NameId::new(256) };
+        let instances = chosen.iter().enumerate().map(|(i, w)| InstanceRecord { subfamily_name_id: NameId::new(257 + i as u16), flags: 0, coordinates: vec![Fixed::from_i32(w.1 as i32)], post_script_name_id: None }).collect();
         font.add_table(&Fvar::new(AxisInstanceArrays::new(vec![axis], instances))).map_err(bad)?;
-        let maps = WEIGHTS.iter().map(|w| {
-            let from = if w.1 < 400 { (w.1 as f64 - 400.0) / 200.0 } else { (w.1 as f64 - 400.0) / 500.0 };
-            AxisValueMap::new(F2Dot14::from_f32(from as f32), F2Dot14::from_f32(w.2 as f32))
-        }).collect();
+        let mut maps: Vec<(f64, f64)> = range.stops().into_iter().map(|w| (range.even(w), range.mixed(w))).collect();
+        // Both ends have to be there, also on a side where the family has no weights.
+        if range.low == range.home { maps.insert(0, (-1.0, -1.0)); }
+        if range.high == range.home { maps.push((1.0, 1.0)); }
+        let maps = maps.into_iter().map(|(a, b)| AxisValueMap::new(F2Dot14::from_f32(a as f32), F2Dot14::from_f32(b as f32))).collect();
         font.add_table(&Avar::new(vec![SegmentMaps::new(maps)])).map_err(bad)?;
-        let values = WEIGHTS.iter().enumerate().map(|(i, w)| {
+        let values = chosen.iter().enumerate().map(|(i, w)| {
             let flags = if w.1 == 400 { AxisValueTableFlags::ELIDABLE_AXIS_VALUE_NAME } else { AxisValueTableFlags::empty() };
             OffsetMarker::new(AxisValue::format_1(0, flags, NameId::new(257 + i as u16), Fixed::from_i32(w.1 as i32)))
         }).collect::<Vec<_>>();
-        let stat = Stat { design_axes: vec![AxisRecord::new(wght, NameId::new(256), 0)].into(), offset_to_axis_values: Some(values).into(), elided_fallback_name_id: Some(NameId::new(2)) };
+        let stat = Stat { design_axes: vec![AxisRecord::new(wght, NameId::new(256), 0)].into(), offset_to_axis_values: Some(values).into(), elided_fallback_name_id: Some(NameId::new(if basic { 2 } else { 17 })) };
         font.add_table(&stat).map_err(bad)?;
         let variations = cuts.iter().enumerate().map(|(i, c)| {
             let all = |c: &Cut| -> Vec<(i32, i32)> {
@@ -233,14 +256,16 @@ fn write(f: &Family, info: &Info, weight: Option<u16>) -> Result<Vec<u8>, Error>
     Ok(font.build())
 }
 
-/// Every pair written out, accents included. The variable font has the values of all eight weights.
+/// Every pair written out, accents included. The variable font has the values of every weight it passes through.
 fn kerning(f: &Family, weight: Option<u16>) -> Option<(Gpos, Option<Gdef>)> {
     let ids: Vec<char> = f.glyphs.keys().copied().collect();
     let id = |i: usize| GlyphId16::new(i as u16 + 1);
     // Each weight's reach: from the one before to the one after.
-    let regions: Vec<VariationRegion> = (0..WEIGHTS.len()).map(|i| {
-        let at = |i: usize| F2Dot14::from_f32(WEIGHTS[i].2 as f32);
-        VariationRegion::new(vec![RegionAxisCoordinates::new(at(i.saturating_sub(1)), at(i), at((i + 1).min(7)))])
+    let range = Range::of(f);
+    let stops = range.stops();
+    let regions: Vec<VariationRegion> = (0..stops.len()).map(|i| {
+        let at = |i: usize| F2Dot14::from_f32(range.mixed(stops[i]) as f32);
+        VariationRegion::new(vec![RegionAxisCoordinates::new(at(i.saturating_sub(1)), at(i), at((i + 1).min(stops.len() - 1)))])
     }).collect();
     let mut pairs = PairPosBuilder::default();
     for key in f.kerning.pairs() {
@@ -249,8 +274,8 @@ fn kerning(f: &Family, weight: Option<u16>) -> Option<(Gpos, Option<Gdef>)> {
         for &(i, l) in &like(a) {
             for &(j, r) in &like(b) {
                 let at = |w: u16| f.kern(l, r, w as f64).round() as i16;
-                let base = at(weight.unwrap_or(400));
-                let deltas: Vec<_> = if weight.is_some() { vec![] } else { (0..WEIGHTS.len()).filter(|&i| i != REGULAR).map(|i| (regions[i].clone(), at(WEIGHTS[i].1) - base)).collect() };
+                let base = at(weight.unwrap_or(range.home));
+                let deltas: Vec<_> = if weight.is_some() { vec![] } else { (0..stops.len()).filter(|&i| stops[i] != range.home).map(|i| (regions[i].clone(), at(stops[i]) - base)).collect() };
                 let varies = deltas.iter().any(|d| d.1 != 0);
                 if base == 0 && !varies { continue; }
                 let mut value = ValueRecordBuilder::new().with_x_advance(base);

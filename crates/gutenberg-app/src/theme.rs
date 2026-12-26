@@ -19,6 +19,10 @@ pub struct Brand {
     pub solid_red: Color32,
 }
 
+/// The corner of everything that can be pressed, and of what floats over the page.
+pub const ROUND: f32 = 4.0;
+pub const FLOAT: f32 = 8.0;
+
 const fn hex(v: u32) -> Color32 { Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8) }
 
 pub const LIGHT: Brand = Brand {
@@ -59,7 +63,7 @@ pub fn install(ctx: &egui::Context) {
         v.selection.bg_fill = b.red.gamma_multiply(0.28);
         v.selection.stroke = Stroke::new(1.5, b.red);
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
-            w.corner_radius = CornerRadius::same(8);
+            w.corner_radius = CornerRadius::same(ROUND as u8);
             w.bg_stroke = Stroke::NONE;
             w.fg_stroke = Stroke::new(1.0, b.ink);
             w.expansion = 0.0;

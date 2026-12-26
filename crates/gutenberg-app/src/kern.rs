@@ -4,7 +4,7 @@ use crate::draw;
 use crate::theme::{brand, medium, semi};
 use gutenberg_core::kurbo::{Affine, BezPath};
 use gutenberg_core::kerning::stop;
-use gutenberg_core::{outline, Family, WEIGHTS};
+use gutenberg_core::{outline, Family};
 use egui::{pos2, vec2, Align2, Event, Key, Rect, Sense, Ui};
 
 pub struct Space {
@@ -175,7 +175,7 @@ impl Space {
             let g = p.layout_no_wrap(crate::app::signed(f.kern(l, r, weight)), semi(13.0), egui::Color32::WHITE);
             let chip = Rect::from_center_size(pos2(x, y + (0.05 * size) as f32 + 10.0), g.size() + vec2(14.0, 5.0));
             let chip = chip.translate(vec2((area.left() - chip.left()).max(0.0) - (chip.right() - area.right()).max(0.0), 0.0));
-            p.rect_filled(chip, chip.height() / 2.0, b.solid_red);
+            p.rect_filled(chip, crate::theme::ROUND, b.solid_red);
             p.galley(chip.center() - g.size() / 2.0, g, egui::Color32::WHITE);
         }
         if writing {
@@ -188,8 +188,8 @@ impl Space {
 }
 
 impl Space {
-    /// The line with the caret in all eight weights, under each other and lined up at the pair.
-    pub fn show_all(&mut self, ui: &mut Ui, f: &Family, weight: f64) -> Outcome {
+    /// The line with the caret in every weight, under each other and lined up at the pair.
+    pub fn show_all(&mut self, ui: &mut Ui, f: &Family, weight: f64, stops: &[f64]) -> Outcome {
         let b = brand(ui);
         let area = ui.max_rect();
         let m = &f.metrics;
@@ -198,21 +198,22 @@ impl Space {
         while from > 0 && self.text[from - 1] != '\n' { from -= 1; }
         while to < self.text.len() && self.text[to] != '\n' { to += 1; }
         let name = if area.width() > 560.0 { 86.0 } else { 34.0 };
-        let row = area.height() / 8.0;
+        let row = (area.height() / stops.len() as f32).min(130.0);
+        let top = area.center().y - row * stops.len() as f32 / 2.0;
         let k = (row as f64 * 0.62 / m.cap.max(m.ascender)).min(0.13);
         // Smaller when that shows the whole line, but never too small to judge.
         let widest = |w: f64| (from..to).map(|j| f.glyphs.get(&self.text[j]).map_or(0.0, |g| g.at(w).advance)).sum::<f64>();
         let fits = (area.width() - name - 56.0) as f64 / widest(900.0).max(widest(200.0)).max(1.0);
         let k = k.min(fits.max(0.027));
         let mut out = Outcome::default();
-        for (i, (_, n, _)) in WEIGHTS.iter().enumerate() {
-            let w = *n as f64;
-            let r = Rect::from_min_size(pos2(area.left(), area.top() + i as f32 * row), vec2(area.width(), row));
-            let on = stop(weight) == i;
+        for (at, &w) in stops.iter().enumerate() {
+            let i = stop(w);
+            let r = Rect::from_min_size(pos2(area.left(), top + at as f32 * row), vec2(area.width(), row));
+            let on = weight == w;
             let resp = ui.interact(r, egui::Id::unique(("weight row", i)), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, crate::app::weight_name(w)));
-            if on { ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), 10.0, b.card); } else if resp.hovered() { ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), 10.0, b.card.gamma_multiply(0.5)); }
-            let label = if name > 60.0 { crate::app::weight_name(w) } else { n.to_string() };
+            if on { ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), 4.0, b.card); } else if resp.hovered() { ui.painter().rect_filled(r.expand2(vec2(8.0, 0.0)), 4.0, b.card.gamma_multiply(0.5)); }
+            let label = if name > 60.0 { crate::app::weight_name(w) } else { format!("{w:.0}") };
             ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, label, if on { semi(12.0) } else { medium(12.0) }, if on { b.ink } else { b.quiet });
             let mut x = vec![0.0];
             for j in from..to {

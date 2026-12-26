@@ -1,5 +1,5 @@
 use gutenberg_core::kurbo::{Affine, BezPath, Rect, Shape};
-use gutenberg_core::{family, font, outline, sheet, sketch, weight, Drawing, Family, Project, Trim, WEIGHTS};
+use gutenberg_core::{family, font, outline, sheet, sketch, weight, Drawing, Drawings, Family, Project, Trim, WEIGHTS};
 use serde_json::{json, Value};
 use std::io::Write;
 
@@ -177,4 +177,55 @@ fn svg_with_a_transform() {
     assert_eq!((b.x0, b.y0, b.x1, b.y1), (10.0, -25.0, 30.0, -5.0));
     assert!(sheet::read_svg(b"<svg/>").is_err());
     assert!(sketch::read(b"nonsense").is_err());
+}
+
+/// A table's bytes, found through the font's own directory.
+fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let long = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
+    let count = u16::from_be_bytes([font[4], font[5]]) as usize;
+    (0..count).map(|i| 12 + i * 16).find(|&r| &font[r..r + 4] == tag).map(|r| &font[long(r + 8)..long(r + 8) + long(r + 12)])
+}
+
+/// Lowest, home and highest weight, and how many names there are on the way.
+fn axis(font: &[u8]) -> Option<([i32; 3], u16)> {
+    let t = table(font, b"fvar")?;
+    let at = |i: usize| i32::from_be_bytes(t[i..i + 4].try_into().unwrap()) >> 16;
+    Some(([at(20), at(24), at(28)], u16::from_be_bytes([t[12], t[13]])))
+}
+
+#[test]
+fn a_family_has_only_the_weights_chosen() {
+    let info = font::Info { name: "Few", designer: "" };
+    let make = |w: &[u16]| { let mut p = sample(); p.weights = w.to_vec(); p.kerning.set("AV", 2, -80.0); font::variable(&Family::build(&p).unwrap(), &info).unwrap() };
+    assert_eq!(axis(&make(&[200, 300, 400, 500, 600, 700, 800, 900])), Some(([200, 400, 900], 8)));
+    assert_eq!(axis(&make(&[700, 400])), Some(([400, 400, 700], 2)));
+    assert_eq!(axis(&make(&[500, 600, 900])), Some(([500, 500, 900], 3)));
+    assert_eq!(axis(&make(&[200, 300])), Some(([200, 300, 300], 2)));
+    // One weight has nothing to vary, and is the same as that weight on its own.
+    let one = make(&[700]);
+    assert_eq!(axis(&one), None);
+    let mut p = sample();
+    p.kerning.set("AV", 2, -80.0);
+    assert_eq!(one, font::fixed(&Family::build(&p).unwrap(), &info, 700).unwrap());
+}
+
+#[test]
+fn a_family_always_has_a_weight_and_old_files_have_all() {
+    let mut p = sample();
+    p.weights = vec![];
+    assert_eq!(Family::build(&p).unwrap().weights, [400]);
+    p.weights = vec![900, 123, 400, 900];
+    assert_eq!(Family::build(&p).unwrap().weights, [400, 900]);
+    assert_eq!(Project::open("{}").unwrap().weights.len(), 8);
+}
+
+#[test]
+fn only_wanted_letters_are_missing() {
+    use gutenberg_core::Wanted;
+    let mut p = Project::default();
+    p.take(&Drawings { letters: vec![Drawing { ch: 'H', path: Rect::new(0.0, 0.0, 60.0, 70.0).to_path(0.1), board: None }], ..Default::default() });
+    let missing = |w: Wanted| { let mut p = p.clone(); p.wanted = w; Family::build(&p).unwrap().missing() };
+    assert!(!missing(Wanted::Capitals).contains(&'a') && missing(Wanted::Capitals).contains(&'A') && !missing(Wanted::Capitals).contains(&'H'));
+    assert!(missing(Wanted::Basic).contains(&'a') && !missing(Wanted::Basic).contains(&'ã'));
+    assert!(missing(Wanted::Accents).contains(&'ã'));
 }

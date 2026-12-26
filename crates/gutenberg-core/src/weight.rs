@@ -41,7 +41,7 @@ pub const SAME: Recipe = Recipe { stem: 1.0, bars: [1.0; 3], diagonal: 1.0, side
 pub const THIN: Recipe = Recipe { stem: 0.49, bars: [0.52, 0.52, 0.53], diagonal: 0.50, side: 1.13 };
 
 /// Before anything is drawn.
-impl Default for Metrics { fn default() -> Self { Metrics { x_height: 510.0, cap: 700.0, ascender: 720.0, descender: -200.0, stem: 86.0, bar: 76.0 } } }
+impl Default for Metrics { fn default() -> Self { Metrics { x_height: 525.0, cap: 700.0, ascender: 720.0, descender: -200.0, stem: 86.0, bar: 76.0 } } }
 
 impl Recipe {
     /// The same recipe taken only part of the way, or beyond.

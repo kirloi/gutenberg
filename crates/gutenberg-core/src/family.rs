@@ -1,7 +1,7 @@
 //! From drawings to a family: heights, spacing, accents, and the three masters every weight comes from.
 
 use crate::blocks::Blocks;
-use crate::details::{dress, Serifs, Traps, Without};
+use crate::details::{dress, Own, Serifs, Traps, Without};
 use crate::kerning::Kerning;
 use crate::names;
 use crate::outline::{self, Contour, Ink, Outline};
@@ -62,6 +62,8 @@ pub struct Project {
     pub traps: Traps,
     /// Letters that leave a detail out.
     pub without: BTreeMap<char, Without>,
+    /// Letters with a detail of their own.
+    pub own: BTreeMap<char, Own>,
     /// How wide all letters are, with the stems as they were drawn.
     pub width: f64,
     /// How thick bars are, as a share of what was drawn.
@@ -70,6 +72,21 @@ pub struct Project {
     pub mono: Option<f64>,
     /// Letters made from numbers, wherever none was drawn.
     pub blocks: Option<Blocks>,
+    /// The weights this family is made of, by number. The drawing is the Regular even when that isn't one of them.
+    pub weights: Vec<u16>,
+    /// Also a narrow and a wide family.
+    pub widths: bool,
+    pub wanted: Wanted,
+}
+
+/// Which letters the family is to have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wanted { Capitals, Basic, #[default] Accents }
+
+/// Only weights there are, each once, in order, and never none.
+pub fn clean_weights(w: &[u16]) -> Vec<u16> {
+    let all: Vec<u16> = WEIGHTS.iter().map(|k| k.1).filter(|k| w.contains(k)).collect();
+    if all.is_empty() { vec![400] } else { all }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +132,8 @@ impl Default for Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
             thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
-            layers: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            layers: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(),
         }
     }
 }
@@ -132,12 +150,25 @@ impl Project {
         changed && self.forget_points(l.ch)
     }
 
+    /// The serifs a letter ends up with: its own, or everyone's, unless it goes without.
+    pub fn serifs_of(&self, c: char) -> Serifs {
+        let s = self.own.get(&c).and_then(|o| o.serifs).unwrap_or(self.serifs);
+        Serifs { on: s.on && !self.without.get(&c).is_some_and(|w| w.serifs), ..s }
+    }
+
+    pub fn traps_of(&self, c: char) -> Traps {
+        let t = self.own.get(&c).and_then(|o| o.traps).unwrap_or(self.traps);
+        Traps { on: t.on && !self.without.get(&c).is_some_and(|w| w.traps), ..t }
+    }
+
     /// Back to the drawing. Says whether there was anything to forget.
     pub fn forget_points(&mut self, c: char) -> bool {
         let edited = self.edits.remove(&c).is_some();
         let (a, b) = (self.thin_fixes.remove(&c).is_some(), self.heavy_fixes.remove(&c).is_some());
         edited || a || b
     }
+    /// Nothing drawn and nothing to make letters from: only what was decided about the family.
+    pub fn is_blank(&self) -> bool { self.letters.is_empty() && self.edits.is_empty() && self.layers.is_empty() && self.blocks.is_none() }
     pub fn save(&self) -> String { serde_json::to_string_pretty(self).expect("plain data") }
     pub fn open(text: &str) -> Result<Project, String> { serde_json::from_str(text).map_err(|_| "This isn’t a Gutenberg file, or it is damaged.".into()) }
 }
@@ -179,7 +210,9 @@ impl Glyph {
 
 #[derive(Clone, Debug)]
 pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, pub kerning: Kerning, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
-    pub drawn: BTreeMap<char, Outline> }
+    pub drawn: BTreeMap<char, Outline>,
+    /// The weights to make fonts of, by number.
+    pub weights: Vec<u16>, pub wanted: Wanted }
 
 const FLAT_FEET: &str = "AFHIKLMNPRTXYhiklmnrxfv147EBDZz";
 const FLAT_CAPS: &str = "HEFIKLTZXNMDBPR";
@@ -259,8 +292,7 @@ impl Family {
                     [apply(end(&thin, trim(&project.thin_trims)), project.thin_fixes.get(&ch)), o.clone(), apply(end(&heavy, trim(&project.heavy_trims)), project.heavy_fixes.get(&ch))]
                 }
             };
-            let off = project.without.get(&ch).copied().unwrap_or_default();
-            let raw = dress(ch, &plain, &metrics, bars, &Serifs { on: project.serifs.on && !off.serifs, ..project.serifs }, &Traps { on: project.traps.on && !off.traps, ..project.traps });
+            let raw = dress(ch, &plain, &metrics, bars, &project.serifs_of(ch), &project.traps_of(ch));
             let side = project.sides.get(&ch).copied().unwrap_or_default();
             let (left, right) = spacer.sides(ch, o);
             let own = |k: f64, i: usize| {
@@ -287,14 +319,21 @@ impl Family {
             ch: ' ', built: true, shift: [0.0; 3], plain: Default::default(), masters: (if project.mono.is_some() { [gap; 3] } else { [gap * 1.02, gap, gap * 0.96] }).map(|advance| Shape { outline: vec![], advance: advance * project.spacing }),
         });
         accents(&mut glyphs, &metrics);
-        Some(Family { metrics, glyphs, kerning: project.kerning.clone(), notes, drawn })
+        Some(Family { metrics, glyphs, kerning: project.kerning.clone(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted })
     }
 
     pub fn kern(&self, l: char, r: char, weight: f64) -> f64 { self.kerning.at(l, r, weight) }
 
-    /// What Portuguese and English text needs and the drawing doesn't have.
-    pub fn missing(&self) -> Vec<char> {
-        ('A'..='Z').chain('a'..='z').chain('0'..='9').chain(".,:;!?-–'\"()/&ÁÂÃÀÇÉÊÍÓÔÕÚáâãàçéêíóôõú€".chars()).filter(|c| !self.glyphs.contains_key(c)).collect()
+    /// What the family is to have and doesn't yet.
+    pub fn missing(&self) -> Vec<char> { self.wanted.letters().into_iter().filter(|c| !self.glyphs.contains_key(c)).collect() }
+}
+
+impl Wanted {
+    /// With accents it is what Portuguese and English text needs.
+    pub fn letters(self) -> Vec<char> {
+        let small = ('a'..='z').filter(|_| self != Wanted::Capitals);
+        let accents = "ÁÂÃÀÇÉÊÍÓÔÕÚáâãàçéêíóôõú".chars().filter(|_| self == Wanted::Accents);
+        ('A'..='Z').chain(small).chain('0'..='9').chain(".,:;!?-–'\"()/&".chars()).chain(accents).chain("€".chars()).collect()
     }
 }
 

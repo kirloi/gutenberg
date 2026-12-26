@@ -15,13 +15,23 @@ web/build.sh   # dist/web
 
 ## The window
 
-`window.rs` lays it out as Sketch does: pages and layers on the left, the page in the middle, the inspector on the right, with the weight ruler under the page. On a phone they are stacked. `tabs.rs` has what each page shows, `layers.rs` one letter, its layers and the style of the font. The ruler sets the weight for everything: what is shown, and which weight a change belongs to.
+`window.rs` lays it out: files, pages and settings along the top; what the page is made of on the left, the page in the middle, the inspector on the right, with the weight ruler under the page when the family has more than one weight. On a phone they are stacked. `tabs.rs` has what each page shows, `layers.rs` one letter, its layers and the style of the font. The ruler sets the weight for everything: what is shown, and which weight a change belongs to.
+
+`start.rs` is the start window and the three steps of a new family. `settings.rs` has the settings and the family's own window. Settings are kept by eframe, in the user's app data or the browser's storage, never in a project. `tools.rs` has the tools of the page and their keys.
+
+`shots.rs` goes through the app without opening a window. It can also take the pictures of every page, the README's among them:
+
+```sh
+GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app pictures -- --ignored
+```
 
 ## From drawing to family
 
 `family.rs`, in this order: the drawings lined up; points moved by hand; letters from numbers (`blocks.rs`) where nothing is drawn; layers; width and bars; the two outer weights; points moved in those; serifs and ink traps (`details.rs`); spacing. Everything after the drawing is a setting in the project file, so nothing is ever baked in. Extra Light, Regular and Black always have the same points, and the weights between are interpolation.
 
 ## Weights
+
+- A project says which of the eight weights it has. The three masters are always made, since the others are read between them; the files hold only the chosen ones. The variable font runs from the lightest to the heaviest chosen, and a family of one weight is a plain font.
 
 - `weight.rs` solves each letter as one least squares system. Every stroke asks for its new thickness from side to side, white asks to stay open, straight sides keep their direction, and heights hold still. Strokes that meet therefore agree about their corner.
 - The numbers were measured on open sans-serif families: how much stems, lying strokes and widths change. `GROWTH` says how much each letter widens.
@@ -34,6 +44,8 @@ web/build.sh   # dist/web
 
 - Where a serif or an ink trap goes is decided once, on the Regular. Each master then gets the same points at its own places.
 - Beside a stem a trap follows the stem and takes only from the other stroke. Its width is the same from Regular to Black; below Regular there is less to cut, so it shrinks.
+- A trap that bends runs beside the curve instead of the stem, on an arc as sharp as that curve is near the join. It stops where less than about a fifth of a stem would be left.
+- `own` holds the serifs or traps of single letters, `without` the letters that go without. `Project::traps_of` and `serifs_of` say what a letter ends up with.
 - In blocks every measure is a straight line between a thin letter and a solid one, so interpolation is exact.
 
 ## Reading Sketch

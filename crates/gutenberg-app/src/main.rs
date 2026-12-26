@@ -6,8 +6,13 @@ mod kern;
 mod layers;
 mod parts;
 mod platform;
+mod settings;
+#[cfg(test)]
+mod shots;
+mod start;
 mod tabs;
 mod theme;
+mod tools;
 mod window;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let info = font::Info { name: &p.name, designer: "" };
     std::fs::create_dir_all(folder)?;
     let ps = font::file_name(&p.name);
-    for (style, w, _) in WEIGHTS { std::fs::write(format!("{folder}/{ps}-{style}.ttf"), font::fixed(&f, &info, w)?)?; }
+    for (style, w, _) in WEIGHTS.into_iter().filter(|w| f.weights.contains(&w.1)) { std::fs::write(format!("{folder}/{ps}-{style}.ttf"), font::fixed(&f, &info, w)?)?; }
     let v = font::variable(&f, &info)?;
     std::fs::write(format!("{folder}/{ps}-Variable.woff2"), font::woff2(&v)?)?;
     std::fs::write(format!("{folder}/{ps}-Variable.ttf"), v)?;

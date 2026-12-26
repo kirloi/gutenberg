@@ -10,8 +10,8 @@ pub mod sketch;
 pub mod weight;
 
 pub use blocks::Blocks;
-pub use details::{Serifs, Tip, Traps, Without};
-pub use family::{Family, Glyph, Layer, Mode, Project, Side, WEIGHTS};
+pub use details::{Own, Serifs, Tip, Traps, Without};
+pub use family::{Family, Glyph, Layer, Mode, Project, Side, Wanted, WEIGHTS};
 pub use kerning::Kerning;
 pub use kurbo;
 pub use sketch::{Drawing, Drawings};

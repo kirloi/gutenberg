@@ -1,15 +1,18 @@
-//! How the window is laid out: the stage in the middle, the case of letters on its left, what can
-//! be changed on its right, and the family along the bottom as a ruler. On a phone the stage is
-//! on top, the changes under it, then the ruler and the tabs, all in reach of a thumb.
+//! How the window is laid out: files, pages and settings along the top, the page in the middle with the
+//! tools on it, what it is made of on the left, what is in hand on the right, and the weights under it.
+//! On a phone the page is on top, what is in hand under it, then the weights and the pages, all in
+//! reach of a thumb.
 
-use crate::app::{signed, App, Tab};
+use crate::app::{signed, App, Show, Tab};
 use crate::draw::{self, Icon};
 use crate::parts::*;
 use crate::platform;
-use crate::theme::{brand, medium, semi, text};
+use crate::settings::{Over, Pane};
+use crate::theme::{brand, medium, semi, text, ROUND};
+use crate::tools::Tool;
 use gutenberg_core::kerning::stop;
 use gutenberg_core::kurbo::{Affine, BezPath};
-use gutenberg_core::{font, outline, Glyph, WEIGHTS};
+use gutenberg_core::{names, outline, Glyph};
 use egui::{pos2, vec2, Align2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
 /// A part of the window to put something in.
@@ -27,57 +30,62 @@ fn row<R>(ui: &mut Ui, id: &str, r: Rect, right: bool, add: impl FnOnce(&mut Ui)
 }
 
 /// Letters in the order of a case: capitals, small letters, figures, accents, signs.
-pub fn group(c: char) -> usize { match c { 'A'..='Z' => 0, 'a'..='z' => 1, '0'..='9' => 2, c if c.is_alphabetic() => 3, _ => 4 } }
-pub const GROUPS: [&str; 5] = ["Capitals", "Small letters", "Figures", "Accented", "Signs"];
+pub fn group(c: char) -> usize { match c { 'A'..='Z' => 0, 'a'..='z' => 1, '0'..='9' => 2, '´' | '`' | 'ˆ' | '˜' | '¨' | '¸' | '^' | '~' => 3, c if c.is_alphabetic() => 3, _ => 4 } }
+pub const GROUPS: [&str; 5] = ["Capitals", "Small letters", "Figures", "Accents", "Signs"];
 
 impl App {
     pub fn window(&mut self, ui: &mut Ui) {
         let b = brand(ui);
         let mut all = ui.max_rect();
         ui.painter().rect_filled(all.expand(20.0), 0.0, b.card);
+        if self.start.is_some() {
+            self.message_bar(ui, &mut all);
+            self.start_window(ui, all);
+            return self.windows_over(ui);
+        }
         let phone = all.width() < 660.0;
         let line = Stroke::new(1.0, b.tile_hover);
 
-        // The bar on top: files at one end, tools over the page, what has been done at the other.
-        let bar = Rect::from_min_size(all.min + vec2(8.0, 4.0), vec2(all.width() - 16.0, 46.0));
+        // The bar on top: files at one end, the pages in the middle, the family and the app at the other.
+        let bar = Rect::from_min_size(all.min + vec2(8.0, 4.0), vec2(all.width() - 16.0, 40.0));
         row(ui, "files", bar, false, |ui| {
-            if icon_button(ui, Icon::Folder, "Open a drawing", false, true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
-            if icon_button(ui, Icon::Save, "Save the project", false, self.family.is_some()).clicked() {
-                platform::save(vec![(format!("{}.gutenberg", font::file_name(&self.project.name)), self.project.save().into_bytes())], self.saved.0.clone(), ui.ctx().clone());
-            }
-            if !phone {
-                if icon_button(ui, Icon::Undo, "Undo", false, !self.past.is_empty()).clicked() { self.undo(); }
-                if icon_button(ui, Icon::Redo, "Redo", false, !self.future.is_empty()).clicked() { self.redo(); }
-            }
+            if icon_button(ui, Icon::New, "Start window  Ctrl N", false, true).clicked() { self.begin(); }
+            if icon_button(ui, Icon::Folder, "Open  Ctrl O", false, true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
+            if icon_button(ui, Icon::Save, "Save the project  Ctrl S", false, true).clicked() { self.save_project(ui.ctx()); }
+            if !phone { divide(ui); }
+            if icon_button(ui, Icon::Undo, "Undo  Ctrl Z", false, !self.past.is_empty()).clicked() { self.undo(); }
+            if icon_button(ui, Icon::Redo, "Redo  Ctrl Shift Z", false, !self.future.is_empty()).clicked() { self.redo(); }
         });
-        row(ui, "history", bar, true, |ui| {
-            if !phone { ui.add_space(4.0); if primary(ui, "Export", self.family.is_some()).clicked() { self.go(Tab::Export); } ui.add_space(6.0); }
-            if icon_button(ui, Icon::Sun, "Light or dark", false, true).clicked() { ui.ctx().set_theme(if ui.visuals().dark_mode { egui::Theme::Light } else { egui::Theme::Dark }); }
-            if phone {
-                if icon_button(ui, Icon::Redo, "Redo", false, !self.future.is_empty()).clicked() { self.redo(); }
-                if icon_button(ui, Icon::Undo, "Undo", false, !self.past.is_empty()).clicked() { self.undo(); }
-            }
+        row(ui, "app", bar, true, |ui| {
+            if !phone { if primary(ui, "Export", self.family.is_some()).clicked() { self.go(Tab::Export); } divide(ui); }
+            if icon_button(ui, Icon::Settings, "Settings  Ctrl ,", false, true).clicked() { self.over = Some(Over::Settings(Pane::General)); }
+            // Beside the pages the family has its own place, at the top of the list.
+            if phone && icon_button(ui, Icon::Weight, "Family: name, letters, weights", false, true).clicked() { self.over = Some(Over::Family); }
         });
-        if !phone && self.tab == Tab::Draw && self.loose.is_empty() {
-            let r = Rect::from_center_size(bar.center(), vec2(122.0, 40.0));
-            row(ui, "tools", r, false, |ui| { ui.spacing_mut().item_spacing.x = 4.0; self.tools(ui); });
-        } else {
-            let r = bar.shrink2(vec2(if phone { 120.0 } else { 240.0 }, 0.0));
-            ui.painter().with_clip_rect(r).text(r.center(), Align2::CENTER_CENTER, &self.project.name, semi(15.0), b.ink);
+        if !phone {
+            let words = all.width() > 900.0;
+            let w = if words { 96.0 } else { 40.0 };
+            let r = Rect::from_center_size(bar.center(), vec2(w * 4.0 + 4.0, 36.0));
+            ui.painter().rect_filled(r, ROUND + 2.0, b.tile);
+            for (i, t) in [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family].into_iter().enumerate() {
+                let c = Rect::from_min_size(r.min + vec2(2.0 + i as f32 * w, 2.0), vec2(w, 32.0));
+                let resp = ui.interact(c, egui::Id::unique(("page", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let on = self.tab == t;
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, t.title()));
+                ui.painter().rect_filled(c, ROUND, if on { b.ink } else if resp.hovered() { b.tile_hover } else { b.tile });
+                let ink = if on { b.on_ink } else { b.ink };
+                let g = ui.painter().layout_no_wrap(if words { t.title().into() } else { String::new() }, if on { semi(13.0) } else { medium(13.0) }, ink);
+                let from = c.center().x - (g.size().x + if words { 24.0 } else { 18.0 }) / 2.0;
+                draw::icon(ui.painter(), pos2(from + 9.0, c.center().y), 17.0, t.icon(), ink);
+                ui.painter().galley(pos2(from + 24.0, c.center().y - g.size().y / 2.0), g, ink);
+                if resp.clicked() { self.go(t); }
+            }
         }
         all.min.y = bar.bottom() + 4.0;
         ui.painter().hline(ui.max_rect().x_range(), all.top(), line);
+        self.message_bar(ui, &mut all);
 
-        if let Some(m) = self.message.clone() {
-            let g = ui.painter().layout(m, text(14.0), b.ink, all.width() - 100.0);
-            let r = Rect::from_min_size(all.min + vec2(8.0, 6.0), vec2(all.width() - 16.0, g.size().y.max(24.0) + 22.0));
-            ui.painter().rect(r, 12.0, b.card, Stroke::new(1.0, b.red), StrokeKind::Inside);
-            ui.painter().galley(r.min + vec2(14.0, (r.height() - g.size().y) / 2.0), g, b.ink);
-            if place(ui, "message", Rect::from_min_max(pos2(r.right() - 58.0, r.top() + 6.0), r.max), |ui| button(ui, "OK", true).clicked()) { self.message = None; }
-            all.min.y = r.bottom() + 6.0;
-        }
-
-        let ruled = self.family.is_some() && !matches!(self.tab, Tab::Export) && !(self.tab == Tab::Family && self.widths) && self.loose.is_empty();
+        let ruled = self.family.is_some() && self.stops().len() > 1 && !matches!(self.tab, Tab::Export) && !(self.tab == Tab::Family && self.project.widths) && self.loose.is_empty();
         if phone {
             let foot = Rect::from_min_max(pos2(all.left(), all.bottom() - 54.0), all.max);
             all.max.y = foot.top();
@@ -91,16 +99,16 @@ impl App {
             let share = match self.tab { Tab::Letters => 1.0, Tab::Draw => 0.6, Tab::Kern if self.all_weights => 0.62, Tab::Kern => 0.44, Tab::Family => 0.56, Tab::Export => 0.32 };
             let stage = Rect::from_min_size(all.min, vec2(all.width(), all.height() * share));
             let side = Rect::from_min_max(pos2(all.left() + 10.0, stage.bottom() + 10.0), pos2(all.right() - 10.0, all.bottom()));
-            return self.stage(ui, stage, side, true);
+            self.stage(ui, stage, side, true);
+            return self.windows_over(ui);
         }
-        // As in Sketch: pages and layers on the left, the page in the middle, what is chosen on the right.
-        let (left, right) = if all.width() > 1000.0 { (212.0, 268.0) } else { (150.0, 236.0) };
+        let (left, right) = if all.width() > 1000.0 { (212.0, 276.0) } else { (160.0, 256.0) };
         let list = Rect::from_min_max(all.min, pos2(all.left() + left, all.bottom()));
         let side = Rect::from_min_max(pos2(all.right() - right, all.top()), all.max);
         let mut stage = Rect::from_min_max(pos2(list.right(), all.top()), pos2(side.left(), all.bottom()));
         ui.painter().rect_filled(stage, 0.0, b.hero);
         for x in [list.right(), side.left()] { ui.painter().vline(x, all.y_range(), line); }
-        place(ui, "sidebar", list.shrink2(vec2(10.0, 8.0)), |ui| self.sidebar(ui));
+        place(ui, "sidebar", list.shrink2(vec2(10.0, 10.0)), |ui| self.sidebar(ui));
         if ruled {
             let r = Rect::from_min_max(pos2(stage.left(), stage.bottom() - 104.0), stage.max);
             ui.painter().rect_filled(r, 0.0, b.card);
@@ -108,37 +116,93 @@ impl App {
             stage.max.y = r.top();
             self.ruler(ui, r.shrink2(vec2(10.0, 4.0)));
         }
-        self.stage(ui, stage, Rect::from_min_max(side.min + vec2(14.0, 6.0), side.max - vec2(14.0, 0.0)), false);
+        self.stage(ui, stage, Rect::from_min_max(side.min + vec2(16.0, 10.0), side.max - vec2(16.0, 0.0)), false);
+        self.windows_over(ui);
     }
 
-    /// Pages, the layers of the letter in hand, and all letters under them.
+    /// What went well or didn't, until it is read.
+    fn message_bar(&mut self, ui: &mut Ui, all: &mut Rect) {
+        let Some(m) = self.message.clone() else { return };
+        let b = brand(ui);
+        let g = ui.painter().layout(m, text(13.5), b.ink, all.width() - 100.0);
+        let r = Rect::from_min_size(all.min + vec2(8.0, 6.0), vec2(all.width() - 16.0, g.size().y.max(24.0) + 22.0));
+        ui.painter().rect(r, ROUND, b.card, Stroke::new(1.0, b.red), StrokeKind::Inside);
+        ui.painter().galley(r.min + vec2(14.0, (r.height() - g.size().y) / 2.0), g, b.ink);
+        if place(ui, "message", Rect::from_min_max(pos2(r.right() - 58.0, r.center().y - 16.0), r.max), |ui| button(ui, "OK", true).clicked()) { self.message = None; }
+        all.min.y = r.bottom() + 6.0;
+    }
+
+    /// The family, and under it what the page is about: which letters, the layers of one, or the weights.
     fn sidebar(&mut self, ui: &mut Ui) {
+        let b = brand(ui);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change the family"));
+        ui.painter().rect_filled(r, ROUND, if resp.hovered() { b.tile_hover } else { b.tile });
+        let mark = Rect::from_min_size(r.min + vec2(6.0, 6.0), vec2(32.0, 32.0));
+        ui.painter().rect_filled(mark, ROUND, b.solid_red);
+        let first = self.project.name.trim().chars().next().unwrap_or('U').to_uppercase().next().unwrap_or('U');
+        crate::start::letter(ui, self.family.as_ref().filter(|f| f.glyphs.contains_key(&first)).unwrap_or(&self.guide), first, 700.0, mark, 0.66, egui::Color32::WHITE);
+        let n = self.project.weights.len();
+        let p = ui.painter().with_clip_rect(r.shrink(4.0));
+        p.text(pos2(mark.right() + 9.0, r.top() + 14.0), Align2::LEFT_CENTER, &self.project.name, semi(13.5), b.ink);
+        p.text(pos2(mark.right() + 9.0, r.top() + 31.0), Align2::LEFT_CENTER, format!("{}{}", if n == 1 { crate::app::weight_name(self.project.weights[0] as f64) } else { format!("{n} weights") }, if self.project.widths { ", 3 widths" } else { "" }), text(12.0), b.quiet);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.over = Some(Over::Family); }
         ui.spacing_mut().item_spacing.y = 2.0;
-        group_name(ui, "Pages");
-        for t in Tab::ALL.into_iter().filter(|t| *t != Tab::Draw) {
-            let on = self.tab == t || (t == Tab::Letters && self.tab == Tab::Draw);
-            if list_row(ui, t.icon(), t.title(), on, None).clicked() { self.go(t); }
-        }
         if !self.loose.is_empty() { return; }
         ui.add_space(8.0);
-        if matches!(self.tab, Tab::Letters | Tab::Draw) {
-            group_name(ui, &format!("Layers of {}", self.letter));
-            let before = self.layer;
-            self.layer_list(ui);
-            // Taking a layer in hand opens its letter.
-            if self.tab == Tab::Letters && self.layer != before { self.go(Tab::Draw); }
-            ui.add_space(8.0);
+        match self.tab {
+            Tab::Letters => {
+                ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a letter").margin(egui::Margin { left: 30, right: 8, top: 7, bottom: 7 }).desired_width(f32::INFINITY)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find a letter"));
+                let f = ui.min_rect();
+                draw::icon(ui.painter(), pos2(f.left() + 16.0, f.bottom() - 15.0), 16.0, Icon::Search, b.quiet);
+                ui.add_space(8.0);
+                let have: Vec<char> = self.family.iter().flat_map(|f| f.glyphs.values()).filter(|g| !g.masters[1].outline.is_empty()).map(|g| g.ch).collect();
+                let to_draw = self.to_draw();
+                let mut to = None;
+                if count_row(ui, "All", have.len(), self.show == Show::All) { to = Some(Show::All); }
+                for (i, name) in GROUPS.iter().enumerate() {
+                    let n = have.iter().filter(|c| group(**c) == i).count();
+                    if n == 0 && !to_draw.iter().any(|c| group(*c) == i) { continue; }
+                    if count_row(ui, name, n, self.show == Show::Group(i)) { to = Some(Show::Group(i)); }
+                }
+                if !to_draw.is_empty() { ui.add_space(6.0); if count_row(ui, "Still to draw", to_draw.len(), self.show == Show::ToDraw) { to = Some(Show::ToDraw); } }
+                if let Some(s) = to { self.show = s; self.find.clear(); }
+            }
+            Tab::Family | Tab::Export => crate::app::scroll(ui, "what is in it", |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                heading(ui, "Weights");
+                weight_picker(ui, &mut self.project.weights);
+                heading(ui, "Widths");
+                choice(ui, &mut self.project.widths, &[(false, "One"), (true, "Three")]);
+            }),
+            Tab::Draw | Tab::Kern => {
+                if self.tab == Tab::Draw {
+                    group_name(ui, &format!("Layers of {}", self.letter));
+                    self.layer_list(ui);
+                    ui.add_space(8.0);
+                }
+                let r = ui.available_rect_before_wrap();
+                place(ui, "case", r, |ui| self.case(ui, if r.width() > 170.0 { 4 } else { 3 }));
+            }
         }
-        if self.tab != Tab::Letters {
-            let r = ui.available_rect_before_wrap();
-            place(ui, "case", r, |ui| self.case(ui, if r.width() > 170.0 { 4 } else { 3 }));
+    }
+
+    /// What the family is to have and doesn't, with the accents that others are built from.
+    pub fn to_draw(&self) -> Vec<char> {
+        let mut all = self.family.as_ref().map_or_else(|| self.project.wanted.letters(), |f| f.missing());
+        if all.iter().any(|c| names::base(*c) != *c) {
+            let has = |c: char| self.family.as_ref().is_some_and(|f| f.glyphs.contains_key(&c));
+            all.extend("´`ˆ˜¸".chars().filter(|m| names::accent(*m, has).is_none()));
         }
+        all
     }
 
     pub fn go(&mut self, t: Tab) {
         self.tab = t;
-        // Kerning is set at the eight weights, not between them.
-        if t == Tab::Kern { self.weight = WEIGHTS[stop(self.weight)].1 as f64; }
+        if t == Tab::Family { self.seen[0] = true; }
+        // The drawing is the Regular, so that is where drawing begins when the family has no Regular to look at.
+        if t == Tab::Draw && !self.project.weights.contains(&400) { self.weight = 400.0; }
+        self.settle_weight();
     }
 
     fn stage(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
@@ -149,7 +213,7 @@ impl App {
             Tab::Draw => self.points(ui, stage, side, phone),
             Tab::Kern => self.kerning(ui, stage, side, phone),
             Tab::Family => self.weights(ui, stage, side),
-            Tab::Export => self.export(ui, stage, side),
+            Tab::Export => self.export(ui, stage, side, phone),
         }
     }
 
@@ -174,22 +238,27 @@ impl App {
         let Some(f) = &self.family else { return };
         let kern = self.tab == Tab::Kern && !self.sides;
         let pair = self.space.pair().filter(|_| kern);
-        let w = r.width() / 8.0;
-        let x_at = |v: f64| r.left() + ((v - 200.0) / 100.0 + 0.5) as f32 * w;
+        let stops = self.stops();
+        let n = stops.len();
+        let w = (r.width() / n as f32).min(150.0);
+        let r = Rect::from_center_size(r.center(), vec2(w * n as f32, r.height()));
+        let x_at = |v: f64| { let i = stops.iter().rposition(|s| *s <= v).unwrap_or(0).min(n - 2); r.left() + (i as f32 + 0.5 + ((v - stops[i]) / (stops[i + 1] - stops[i])) as f32) * w };
         let id = egui::Id::unique("ruler");
         let resp = ui.interact(r, id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
         resp.widget_info(|| egui::WidgetInfo::slider(true, self.weight, "Weight"));
         if let (true, Some(p)) = (resp.dragged() || resp.clicked(), resp.interact_pointer_pos()) {
             resp.request_focus();
-            let v = (((p.x - r.left()) / w - 0.5) as f64 * 100.0 + 200.0).clamp(200.0, 900.0);
-            let near = (v / 100.0).round() * 100.0;
+            let at = ((p.x - r.left()) / w - 0.5).clamp(0.0, (n - 1) as f32) as f64;
+            let i = (at as usize).min(n - 2);
+            let v = stops[i] + (stops[i + 1] - stops[i]) * (at - i as f64);
+            let near = stops[at.round() as usize];
             // A tap means a weight; pulling goes between them too, holding a little at each.
             self.weight = if self.tab == Tab::Kern || resp.clicked() || (x_at(near) - x_at(v)).abs() < 7.0 { near } else { v.round() };
         }
         if resp.has_focus() {
             ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
             let d = ui.input(|i| i.num_presses(egui::Key::ArrowRight) as i32 - i.num_presses(egui::Key::ArrowLeft) as i32);
-            if d != 0 { self.weight = WEIGHTS[(stop(self.weight) as i32 + d).clamp(0, 7) as usize].1 as f64; }
+            if d != 0 { let i = stops.iter().rposition(|s| *s <= self.weight).unwrap_or(0) as i32; self.weight = stops[(i + d).clamp(0, n as i32 - 1) as usize]; }
         }
 
         let p = ui.painter().with_clip_rect(r.expand(4.0));
@@ -199,13 +268,14 @@ impl App {
         // One size for all, by the widest of them.
         let wide = |v: f64| shown.iter().filter_map(|c| f.glyphs.get(c)).map(|g| g.at(v).advance).sum::<f64>();
         let hang = f.metrics.descender.min(0.0) * -0.9;
-        let size = ((w as f64 - 10.0) / wide(900.0).max(wide(200.0)).max(1.0)).min((track - r.top() - 6.0) as f64 / (f.metrics.cap.max(f.metrics.ascender) + hang)) * 1000.0;
+        let size = ((w as f64 - 10.0) / stops.iter().map(|s| wide(*s)).fold(1.0, f64::max)).min((track - r.top() - 6.0) as f64 / (f.metrics.cap.max(f.metrics.ascender) + hang)) * 1000.0;
         let hover = resp.hover_pos().map(|q| ((q.x - r.left()) / w) as usize);
-        for (i, (_, n, _)) in WEIGHTS.iter().enumerate() {
-            let v = *n as f64;
+        for (i, &v) in stops.iter().enumerate() {
+            let number = format!("{v:.0}");
             let c = Rect::from_min_max(pos2(r.left() + i as f32 * w, r.top()), pos2(r.left() + (i + 1) as f32 * w, track));
-            let on = stop(self.weight) == i;
-            let exact = self.weight == v;
+            let on = self.weight == v;
+            // Shown to work on, though no font is made of it.
+            let extra = !self.project.weights.contains(&(v as u16));
             let kv = pair.map(|(l, z)| f.kern(l, z, v));
             let mut path = BezPath::new();
             let mut x = 0.0;
@@ -216,30 +286,30 @@ impl App {
             }
             let left = (w as f64 - x * size / 1000.0) / 2.0;
             let base = (track - r.top()) as f64 - 6.0 - hang * size / 1000.0;
-            let ink = if on && exact { b.ink } else { b.ink.gamma_multiply(if hover == Some(i) { 0.75 } else { 0.42 }) };
+            let ink = if on { b.ink } else { b.ink.gamma_multiply(if hover == Some(i) { 0.75 } else { 0.42 }) };
             draw::fill(&p, c, &(draw::to_screen(vec2(left as f32, base as f32), size as f32) * path), ink);
             p.vline(c.center().x, track..=(track + 5.0), Stroke::new(1.0, b.ink.gamma_multiply(0.3)));
-            let words = if on && exact { b.ink } else { b.quiet };
+            let words = if on { b.ink } else { b.quiet };
             let y = track + 14.0;
             match kv {
                 // Kerning: the value itself, so that all eight can be checked at a glance.
                 Some(k) => {
                     p.text(pos2(c.center().x, y), Align2::CENTER_CENTER, signed(k), semi(12.0), words);
-                    p.text(pos2(c.center().x, y + 14.0), Align2::CENTER_CENTER, n, text(10.5), b.quiet);
+                    p.text(pos2(c.center().x, y + 14.0), Align2::CENTER_CENTER, &number, text(10.5), b.quiet);
                 }
-                None => { p.text(pos2(c.center().x, y + 3.0), Align2::CENTER_CENTER, if w > 84.0 { crate::app::weight_name(v) } else { n.to_string() }, if on && exact { semi(12.0) } else { text(12.0) }, words); }
+                None => { p.text(pos2(c.center().x, y + 3.0), Align2::CENTER_CENTER, if w > 84.0 { format!("{}{}", crate::app::weight_name(v), if extra && w > 130.0 { ", to draw on" } else { "" }) } else { number }, if on { semi(12.0) } else { text(12.0) }, words); }
             }
             // A dot where something was set by hand.
             let hand = match pair {
-                Some((l, z)) => f.kerning.find(l, z).is_some_and(|k| f.kerning.is_by_hand(&k, i)),
+                Some((l, z)) => f.kerning.find(l, z).is_some_and(|k| f.kerning.is_by_hand(&k, stop(v))),
                 None if self.tab == Tab::Family => false,
-                None => self.is_changed(self.letter, i),
+                None => self.is_changed(self.letter, stop(v)),
             };
             if hand { p.circle_filled(pos2((c.center().x + (x * size / 2000.0) as f32 + 6.0).min(c.right() - 3.0), r.top() + 5.0), 3.0, b.red); }
         }
         let x = x_at(self.weight);
         p.rect_filled(Rect::from_min_max(pos2(x - 1.5, track - 5.0), pos2(x + 1.5, track + 7.0)), 1.5, b.red);
-        if resp.has_focus() && !resp.hovered() && !ui.input(|i| i.has_touch_screen()) { p.rect_stroke(r, 10.0, Stroke::new(2.0, b.red), StrokeKind::Inside); }
+        if resp.has_focus() && !resp.hovered() && !ui.input(|i| i.has_touch_screen()) { p.rect_stroke(r, ROUND, Stroke::new(2.0, b.red), StrokeKind::Inside); }
     }
 
     /// Whether a letter was changed by hand in the weight at this stop.
@@ -253,49 +323,57 @@ impl App {
         }
     }
 
-    /// A tray of the case: letters to pick, in rows.
-    pub fn tray(&self, ui: &mut Ui, all: &[&Glyph], across: usize, tall: f32, on_stage: bool) -> Option<(char, bool)> {
+    /// A tray of the case: letters to pick, in rows. One still to draw is there as a shadow of what it will be.
+    pub fn tray(&self, ui: &mut Ui, all: &[(char, Option<&Glyph>)], across: usize, tall: f32, on_stage: bool) -> Option<(char, bool)> {
         let b = brand(ui);
-        let gap = if on_stage { 7.0 } else { 5.0 };
+        let gap = if on_stage { 8.0 } else { 4.0 };
         let w = (ui.available_width() - gap * (across - 1) as f32) / across as f32;
         let size = (tall * 0.6).min(w * 0.78);
         let mut picked = None;
         ui.spacing_mut().item_spacing = vec2(gap, gap);
         for row in all.chunks(across) {
-            ui.horizontal(|ui| for g in row {
+            ui.horizontal(|ui| for &(c, g) in row {
                 let (r, resp) = ui.allocate_exact_size(vec2(w, tall), Sense::click());
                 if !ui.is_rect_visible(r) { continue; }
-                let on = g.ch == self.letter;
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, g.ch.to_string()));
+                let on = c == self.letter;
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, c.to_string()));
                 let hot = resp.hovered() || resp.has_focus();
                 // On the page a letter is a white board, framed when it is chosen; in a list, a tile.
                 if on_stage {
-                    ui.painter().rect_filled(r, 3.0, b.card);
-                    if on || hot { ui.painter().rect_stroke(r, 3.0, Stroke::new(if on { 2.0 } else { 1.0 }, b.red), StrokeKind::Outside); }
-                } else { ui.painter().rect_filled(r, 8.0, if on { b.ink } else if hot { b.tile_hover } else { b.tile }); }
-                let s = g.at(self.weight);
-                let to = draw::to_screen(vec2((w - s.advance as f32 * size / 1000.0) / 2.0, tall * 0.5 + size * 0.27), size);
-                draw::fill(ui.painter(), r, &(to * outline::path(&s.outline)), if on && !on_stage { b.on_ink } else { b.ink });
-                if (0..8).any(|i| self.is_changed(g.ch, i)) { ui.painter().circle_filled(r.right_top() + vec2(-7.0, 7.0), 2.5, b.red); }
-                if resp.clicked() { picked = Some((g.ch, resp.double_clicked())); }
+                    ui.painter().rect_filled(r, ROUND, if g.is_some() || hot { b.card } else { b.card.gamma_multiply(0.45) });
+                    if on || hot { ui.painter().rect_stroke(r, ROUND, Stroke::new(if on { 2.0 } else { 1.0 }, b.red), StrokeKind::Outside); }
+                } else { ui.painter().rect_filled(r, ROUND, if on { b.ink } else if hot { b.tile_hover } else { b.tile }); }
+                match g.map(|g| (g, 1.0)).or_else(|| self.guide.glyphs.get(&c).filter(|_| self.settings.ghosts).map(|g| (g, 0.2))) {
+                    Some((g, fade)) => {
+                        let s = g.at(if fade < 1.0 { 400.0 } else { self.weight });
+                        let to = draw::to_screen(vec2((w - s.advance as f32 * size / 1000.0) / 2.0, tall * if on_stage && tall > 80.0 { 0.45 } else { 0.5 } + size * 0.27), size);
+                        draw::fill(ui.painter(), r, &(to * outline::path(&s.outline)), if on && !on_stage { b.on_ink } else { b.ink.gamma_multiply(fade) });
+                    }
+                    None => { ui.painter().text(r.center(), Align2::CENTER_CENTER, c, text(16.0), b.quiet); }
+                }
+                if on_stage && tall > 80.0 { ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, if g.is_none() { "To draw".to_string() } else if c.is_ascii_alphanumeric() { c.to_string() } else { format!("{:04X}", c as u32) }, text(10.5), b.quiet); }
+                if (0..8).any(|i| self.is_changed(c, i)) { ui.painter().circle_filled(r.right_top() + vec2(-7.0, 7.0), 2.5, b.red); }
+                if resp.clicked() { picked = Some((c, resp.double_clicked())); }
             });
         }
         picked
     }
 
     fn case(&mut self, ui: &mut Ui, across: usize) {
-        let Some(f) = &self.family else { return };
+        // While drawing, the letters still to draw are there too. Type is set only from the ones there are.
+        let to_draw = if self.tab == Tab::Draw { self.to_draw() } else { vec![] };
         let mut picked = None;
         crate::app::scroll(ui, "case", |ui| {
             for (i, title) in GROUPS.iter().enumerate() {
-                let all: Vec<&Glyph> = f.glyphs.values().filter(|g| !g.masters[1].outline.is_empty() && group(g.ch) == i).collect();
+                let mut all: Vec<_> = self.family.iter().flat_map(|f| f.glyphs.values()).filter(|g| !g.masters[1].outline.is_empty()).map(|g| (g.ch, Some(g))).chain(to_draw.iter().map(|c| (*c, None))).filter(|k| group(k.0) == i).collect();
+                all.sort_by_key(|k| k.0);
                 if all.is_empty() { continue; }
                 group_name(ui, title);
                 if let Some(p) = self.tray(ui, &all, across, 48.0, false) { picked = Some(p.0); }
             }
         });
         if let Some(c) = picked {
-            if c != self.letter { self.layer = None; self.tool = None; }
+            if c != self.letter { self.layer = None; self.take_tool(Tool::Select); }
             self.letter = c;
             // While writing, the case sets type.
             if self.tab == Tab::Kern { if let Some(f) = &self.family { self.space.write(&c.to_string(), f); } }

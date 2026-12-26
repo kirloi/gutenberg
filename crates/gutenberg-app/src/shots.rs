@@ -1,0 +1,303 @@
+//! The window without a window: goes through the app as a person would, and can take pictures of it.
+//! GUTENBERG_SHOTS=folder cargo test -p gutenberg-app pictures -- --ignored
+
+use crate::app::{App, Tab};
+use crate::settings::{Over, Pane, Settings};
+use crate::start::Begin;
+use crate::tools::Tool;
+use egui::{pos2, Key, Pos2};
+use egui_kittest::{kittest::Queryable, Harness};
+use gutenberg_core::{Tip, Traps, WEIGHTS};
+
+fn open(settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> { open_at(1.0, settings, size, theme, draws) }
+fn open_at(sharp: f32, settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> {
+    let settings = Settings { look: if theme == egui::Theme::Dark { crate::settings::Look::Dark } else { crate::settings::Look::Light }, ..settings };
+    let h = Harness::builder().with_size(size).with_pixels_per_point(sharp).with_theme(theme).with_context_setup(crate::theme::install);
+    let h = if draws { h.wgpu() } else { h };
+    let mut h = h.build_ui_state(move |ui, app: &mut Option<App>| {
+        let app = app.get_or_insert_with(|| App::with(ui.ctx(), settings.clone()));
+        let ctx = ui.ctx().clone();
+        app.upkeep(&ctx);
+        app.window(ui);
+    }, None);
+    h.run_steps(3);
+    h
+}
+
+fn app<'a>(h: &'a mut Harness<'static, Option<App>>) -> &'a mut App { h.state_mut().as_mut().unwrap() }
+fn press(h: &mut Harness<'static, Option<App>>, name: &str) { h.get_by_label(name).click(); h.run_steps(3); }
+fn click(h: &mut Harness<'static, Option<App>>, at: Pos2) { h.hover_at(at); h.step(); h.drag_at(at); h.step(); h.drop_at(at); h.run_steps(2); }
+fn pull(h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2) {
+    h.hover_at(from); h.step(); h.drag_at(from); h.step();
+    for k in [0.3, 0.7, 1.0] { h.hover_at(from.lerp(to, k)); h.step(); }
+    h.drop_at(to); h.run_steps(2);
+}
+fn quiet() -> Settings { Settings { start: false, ..Default::default() } }
+
+#[test]
+fn a_new_family_of_one_weight() {
+    let mut h = open(Settings::default(), [1280.0, 800.0], egui::Theme::Light, false);
+    press(&mut h, "New family");
+    press(&mut h, "Next");
+    h.get_by_label("Name").focus();
+    h.step();
+    h.get_by_label("Name").type_text("Minha");
+    h.run_steps(2);
+    press(&mut h, "Next");
+    press(&mut h, "Bold");
+    press(&mut h, "Start drawing");
+    let a = app(&mut h);
+    assert!(a.start.is_none());
+    assert_eq!((a.project.name.as_str(), &a.project.weights[..], a.tab), ("Minha", &[700][..], Tab::Draw));
+    assert!(a.project.is_blank() && a.family.is_none());
+    // Its first letter, with the pen, and then the font.
+    h.key_press(Key::P);
+    h.run_steps(2);
+    for p in [[500.0, 300.0], [560.0, 300.0], [560.0, 600.0], [500.0, 600.0], [500.0, 300.0]] { click(&mut h, p.into()); }
+    let a = app(&mut h);
+    assert_eq!(a.project.layers[&'n'].len(), 1);
+    assert_eq!(a.tool, Tool::Select);
+    a.what = crate::app::What::One;
+    let files = a.files_out().unwrap();
+    assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["Minha-Bold.ttf"]);
+}
+
+#[test]
+fn a_letter_from_scratch_has_everything() {
+    let mut h = open(quiet(), [1280.0, 1400.0], egui::Theme::Light, false);
+    let p = app(&mut h).new_project();
+    app(&mut h).make(p, Begin::Draw);
+    app(&mut h).take_tool(Tool::Box);
+    h.run_steps(3);
+    pull(&mut h, pos2(520.0, 500.0), pos2(620.0, 900.0));
+    // The kind of point is there whatever tool is in hand.
+    app(&mut h).take_tool(Tool::Oval);
+    h.run_steps(2);
+    let before = app(&mut h).project.layers[&'n'][0].path.clone();
+    press(&mut h, "Curved side");
+    assert_ne!(app(&mut h).project.layers[&'n'][0].path, before);
+    // Ink traps on this letter alone, then on all.
+    press(&mut h, "Ink traps");
+    let a = app(&mut h);
+    assert!(a.project.traps_of('n').on && !a.project.traps.on && !a.project.traps_of('o').on);
+    press(&mut h, "Follow curve");
+    press(&mut h, "Own angle");
+    assert_eq!(app(&mut h).project.own[&'n'].traps.map(|t| (t.bend, t.angle)), Some((1.0, 60.0)));
+    press(&mut h, "On every letter");
+    let a = app(&mut h);
+    assert!(a.project.traps.on && a.project.traps.bend == 1.0 && a.project.own.is_empty());
+    // Letters still to draw can be gone to from here.
+    press(&mut h, "o");
+    assert_eq!(app(&mut h).letter, 'o');
+}
+
+#[test]
+fn settings_open_from_a_key_and_stay() {
+    let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, false);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Comma);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).over, Some(Over::Settings(Pane::General)));
+    press(&mut h, "Drawing");
+    press(&mut h, "Snap");
+    let kept = serde_json::to_string(&app(&mut h).settings).unwrap();
+    assert!(!serde_json::from_str::<Settings>(&kept).unwrap().snap);
+    press(&mut h, "Close");
+    assert_eq!(app(&mut h).over, None);
+}
+
+#[test]
+fn tools_draw_measure_and_give_way_to_letters_typed_in_a_field() {
+    let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, false);
+    app(&mut h).go(Tab::Draw);
+    h.run_steps(2);
+    press(&mut h, "Box");
+    pull(&mut h, pos2(520.0, 300.0), pos2(620.0, 420.0));
+    assert_eq!(app(&mut h).project.layers[&'a'].len(), 1);
+    for (key, n) in [(Key::T, 2), (Key::L, 3)] {
+        h.key_press(key);
+        h.run_steps(2);
+        pull(&mut h, pos2(520.0, 300.0), pos2(600.0, 460.0));
+        assert_eq!(app(&mut h).project.layers[&'a'].len(), n);
+    }
+    assert_eq!(app(&mut h).project.layers[&'a'].iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Box", "Triangle", "Pill"]);
+    h.key_press(Key::M);
+    h.run_steps(2);
+    pull(&mut h, pos2(420.0, 400.0), pos2(800.0, 400.0));
+    assert!(app(&mut h).gauge.is_some());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(app(&mut h).gauge.is_none() && app(&mut h).tool == Tool::Measure);
+    h.key_press(Key::V);
+    h.run_steps(2);
+    assert_eq!(app(&mut h).tool, Tool::Select);
+}
+
+#[test]
+fn every_page_opens_with_any_weights_and_at_any_size() {
+    for size in [[1280.0, 800.0], [820.0, 600.0], [380.0, 700.0]] {
+        for weights in [vec![400], vec![700], vec![400, 700], vec![200, 300], WEIGHTS.iter().map(|w| w.1).collect()] {
+            let mut h = open(quiet(), size, egui::Theme::Dark, false);
+            app(&mut h).project.weights = weights.clone();
+            for t in Tab::ALL {
+                app(&mut h).go(t);
+                h.run_steps(2);
+                let a = app(&mut h);
+                assert!(a.stops().contains(&a.weight), "{t:?} {weights:?} {}", a.weight);
+            }
+            app(&mut h).project.widths = true;
+            app(&mut h).go(Tab::Family);
+            h.run_steps(2);
+        }
+    }
+}
+
+#[test]
+fn an_empty_family_has_every_page_too() {
+    for begin in [Begin::Draw, Begin::File, Begin::Blocks] {
+        let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, false);
+        let p = app(&mut h).new_project();
+        app(&mut h).make(p, begin);
+        for t in Tab::ALL { app(&mut h).go(t); h.run_steps(2); }
+        // What was there before is one step back.
+        app(&mut h).undo();
+        h.run_steps(2);
+        assert_eq!(app(&mut h).project.name, "Sample Sans");
+    }
+}
+
+#[test]
+#[ignore = "takes pictures, for a person to look at"]
+fn pictures() {
+    let folder = std::env::var("GUTENBERG_SHOTS").expect("GUTENBERG_SHOTS says where to");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |h: &mut Harness<'static, Option<App>>, name: &str| {
+        h.run_steps(3);
+        let i = h.render().unwrap();
+        let mut p = tiny_skia::Pixmap::new(i.width(), i.height()).unwrap();
+        p.data_mut().copy_from_slice(&i);
+        p.save_png(format!("{folder}/{name}.png")).unwrap();
+    };
+    let start = |name: &str, size: [f32; 2], theme: egui::Theme| {
+        let mut h = open(Settings::default(), size, theme, true);
+        shot(&mut h, &format!("{name}-start-0"));
+        for (i, begin) in [(1, Begin::Draw), (2, Begin::Draw), (3, Begin::Draw)] {
+            let s = app(&mut h).start.as_mut().unwrap();
+            (s.step, s.begin) = (i, begin);
+            if i == 3 { s.draft.weights = vec![300, 400, 700]; s.draft.name = "Tejo".into(); }
+            shot(&mut h, &format!("{name}-start-{i}"));
+        }
+    };
+    let pages = |name: &str, size: [f32; 2], theme: egui::Theme| {
+        let mut h = open(quiet(), size, theme, true);
+        for t in Tab::ALL {
+            app(&mut h).go(t);
+            shot(&mut h, &format!("{name}-{t:?}"));
+        }
+        app(&mut h).go(Tab::Letters);
+        for p in [Pane::General, Pane::Drawing, Pane::Keys] { app(&mut h).over = Some(Over::Settings(p)); shot(&mut h, &format!("{name}-settings-{p:?}")); }
+        app(&mut h).over = Some(Over::Family);
+        shot(&mut h, &format!("{name}-over-family"));
+    };
+    let working = || {
+        let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, true);
+        app(&mut h).project.weights = vec![400];
+        app(&mut h).go(Tab::Draw);
+        h.run_steps(3);
+        click(&mut h, pos2(592.0, 560.0));
+        app(&mut h).editor.as_mut().unwrap().pick_all();
+        shot(&mut h, "working-picked");
+        app(&mut h).take_tool(Tool::Measure);
+        pull(&mut h, pos2(420.0, 470.0), pos2(840.0, 470.0));
+        shot(&mut h, "working-measure");
+        app(&mut h).take_tool(Tool::Pen);
+        for p in [[480.0, 300.0], [560.0, 260.0]] { click(&mut h, p.into()); }
+        pull(&mut h, pos2(700.0, 360.0), pos2(720.0, 440.0));
+        h.hover_at(pos2(600.0, 480.0));
+        shot(&mut h, "working-pen");
+        app(&mut h).take_tool(Tool::Select);
+        app(&mut h).go(Tab::Family);
+        shot(&mut h, "working-one-weight");
+        let p = app(&mut h).new_project();
+        app(&mut h).make(p, Begin::File);
+        shot(&mut h, "working-empty");
+        app(&mut h).go(Tab::Draw);
+        shot(&mut h, "working-empty-draw");
+        app(&mut h).go(Tab::Kern);
+        shot(&mut h, "working-empty-kern");
+        app(&mut h).go(Tab::Family);
+        shot(&mut h, "working-empty-family");
+    };
+    // The ones in the README, sharp enough for any screen.
+    let readme = || {
+        let size = [1280.0, 800.0];
+        let mut h = open_at(1.5, Settings::default(), size, egui::Theme::Light, true);
+        shot(&mut h, "start");
+        app(&mut h).start = None;
+        app(&mut h).go(Tab::Family);
+        shot(&mut h, "weight");
+        app(&mut h).go(Tab::Draw);
+        h.run_steps(3);
+        app(&mut h).editor.as_mut().unwrap().pick_all();
+        shot(&mut h, "points");
+        app(&mut h).go(Tab::Kern);
+        shot(&mut h, "kerning");
+        app(&mut h).project.serifs.on = true;
+        app(&mut h).styling = true;
+        app(&mut h).go(Tab::Letters);
+        shot(&mut h, "style");
+    };
+    let details = || {
+        let mut h = Harness::builder().with_size([860.0, 420.0]).with_pixels_per_point(2.0).with_context_setup(crate::theme::install).wgpu().build_ui(|ui| {
+            ui.painter().rect_filled(ui.max_rect().expand(20.0), 0.0, egui::Color32::WHITE);
+            for (i, icon) in crate::draw::Icon::ALL.into_iter().enumerate() {
+                let at = pos2(45.0 + (i % 11) as f32 * 76.0, 50.0 + (i / 11) as f32 * 100.0);
+                crate::draw::icon(ui.painter(), at, 48.0, icon, egui::Color32::BLACK);
+                crate::draw::icon(ui.painter(), at + egui::vec2(0.0, 42.0), 19.0, icon, egui::Color32::BLACK);
+            }
+        });
+        h.run_steps(2);
+        let i = h.render().unwrap();
+        let mut p = tiny_skia::Pixmap::new(i.width(), i.height()).unwrap();
+        p.data_mut().copy_from_slice(&i);
+        p.save_png(format!("{folder}/icons.png")).unwrap();
+        for (name, letter, traps) in [("straight", 'n', Traps::default()), ("bent", 'n', Traps { bend: 1.0, depth: 110.0, ..Traps::default() }), ("bent-more", 'n', Traps { bend: 2.0, depth: 110.0, ..Traps::default() }), ("angle", 'n', Traps { angle: 45.0, ..Traps::default() }),
+            ("bent-round", 'h', Traps { bend: 1.5, depth: 120.0, tip: Tip::Round, ..Traps::default() }), ("bent-point", 'm', Traps { bend: 1.5, depth: 120.0, tip: Tip::Point, ..Traps::default() }), ("open", 'E', Traps { open: 120.0, depth: 36.0, width: 22.0, ..Traps::default() }), ("both", 'd', Traps { bend: 1.5, depth: 120.0, angle: 60.0, ..Traps::default() }), ("k", 'k', Traps { bend: 1.0, angle: 60.0, ..Traps::default() })] {
+            let mut h = open(quiet(), [1280.0, 1000.0], egui::Theme::Light, true);
+            app(&mut h).project.traps = Traps { on: true, ..traps };
+            app(&mut h).letter = letter;
+            app(&mut h).weight = 400.0;
+            app(&mut h).go(Tab::Draw);
+            shot(&mut h, &format!("trap-{name}"));
+        }
+    };
+    let scratch = || {
+        let mut h = open(quiet(), [988.0, 1000.0], egui::Theme::Dark, true);
+        let p = app(&mut h).new_project();
+        app(&mut h).make(p, Begin::Draw);
+        app(&mut h).letter = 'A';
+        app(&mut h).add_layer("M15 0 L265 700 L365 700 L630 0 L520 0 L440 194 L190 196 L110 0 Z".into(), "Path");
+        let t = Traps { on: true, open: 120.0, ..Traps::default() };
+        app(&mut h).project.own.insert('A', gutenberg_core::Own { traps: Some(t), serifs: None });
+        app(&mut h).take_tool(Tool::Oval);
+        shot(&mut h, "scratch");
+        app(&mut h).letter = 'i';
+        app(&mut h).layer = None;
+        app(&mut h).take_tool(Tool::Pill);
+        h.run_steps(2);
+        pull(&mut h, pos2(400.0, 500.0), pos2(480.0, 800.0));
+        app(&mut h).take_tool(Tool::Triangle);
+        h.hover_at(pos2(360.0, 260.0)); h.step(); h.drag_at(pos2(360.0, 260.0)); h.step(); h.hover_at(pos2(520.0, 420.0));
+        shot(&mut h, "shapes");
+    };
+    std::thread::scope(|s| {
+        s.spawn(details);
+        s.spawn(scratch);
+        s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));
+        s.spawn(|| start("phone", [390.0, 780.0], egui::Theme::Light));
+        s.spawn(|| pages("light", [1280.0, 800.0], egui::Theme::Light));
+        s.spawn(|| pages("dark", [1280.0, 800.0], egui::Theme::Dark));
+        s.spawn(|| pages("phone", [390.0, 780.0], egui::Theme::Light));
+        s.spawn(working);
+        s.spawn(readme);
+    });
+}

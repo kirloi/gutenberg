@@ -1,6 +1,6 @@
 use gutenberg_core::blocks::Corner;
 use gutenberg_core::details::SERIFS;
-use gutenberg_core::{font, outline, sketch, Blocks, Family, Layer, Mode, Project, Serifs, Tip, Traps, Without};
+use gutenberg_core::{font, outline, sketch, Blocks, Family, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
 
 fn sample() -> Project {
     let mut p = Project::default();
@@ -155,4 +155,57 @@ fn a_round_in_many_pieces_becomes_four() {
     let o = outline::tidy(&outline::from_path(&cut), 700.0);
     assert_eq!(o[0].len(), 4);
     assert!((o[0].area() / cut.area().abs() - 1.0).abs() < 0.002);
+}
+
+#[test]
+fn a_trap_bends_with_the_arch_and_keeps_its_width() {
+    let mut drawn = sample();
+    drawn.layers.insert('Ω', vec![Layer { name: "Wedge".into(), path: "M0 700 L250 0 L350 0 L600 700 L500 700 L300 140 L100 700 Z".into(), mode: Mode::Add, on: true }]);
+    let with = |t: Traps| { let f = Family::build(&Project { traps: Traps { on: true, ..t }, ..drawn.clone() }).unwrap(); fits(&f, "bent"); f };
+    let straight = with(Traps::default());
+    for tip in [Tip::Square, Tip::Round, Tip::Point] { for bend in [0.5, 1.0, 2.0] { with(Traps { tip, bend, depth: 160.0, ..Traps::default() }); } }
+    let bent = with(Traps { bend: 1.0, ..Traps::default() });
+    // Between straight strokes there is no curve to follow.
+    assert_ne!(straight.glyphs[&'n'].masters[1].outline, bent.glyphs[&'n'].masters[1].outline);
+    assert!(straight.glyphs[&'Ω'].masters[1].outline[0].len() > 7);
+    assert_eq!(straight.glyphs[&'Ω'].masters[1].outline, bent.glyphs[&'Ω'].masters[1].outline);
+    // In n the arch goes on into the stem: the edge it had is still whole, and the notch leaves it without a corner.
+    let o = &bent.glyphs[&'n'].masters[1].outline[0];
+    let smooth = (0..o.len()).filter(|&i| !o.is_line(i) && !o.is_line((i + 1) % o.len())).any(|i| { let (a, b) = (o.seg(i), o.seg((i + 1) % o.len())); let (u, v) = (a.p3 - a.p2, b.p1 - b.p0);
+        a.p3.y > 300.0 && a.p3.y < 480.0 && u.y.abs() > 1.0 && u.cross(v).abs() < 0.01 * u.hypot() * v.hypot() && u.dot(v) > 0.0 });
+    assert!(smooth);
+    let gone = |f: &Family| ink(f, 'n', 1);
+    let plain = ink(&Family::build(&sample()).unwrap(), 'n', 1);
+    let (s, b) = (plain - gone(&straight), plain - gone(&bent));
+    assert!(s > 500.0 && b > 500.0, "{s} {b}");
+}
+
+#[test]
+fn a_trap_ends_at_the_angle_it_is_given() {
+    let build = |angle: f64| { let f = Family::build(&Project { traps: Traps { on: true, angle, ..Traps::default() }, ..sample() }).unwrap(); fits(&f, "angle"); f };
+    let square = build(90.0);
+    assert_eq!(square.glyphs[&'n'].masters[1].outline, Family::build(&Project { traps: Traps { on: true, ..Traps::default() }, ..sample() }).unwrap().glyphs[&'n'].masters[1].outline);
+    // The end of the notch in n: the one short side whose ends are 26 apart across the stem.
+    let slope = |f: &Family| { let o = &f.glyphs[&'n'].masters[1].outline[0]; (0..o.len()).map(|i| o.seg(i)).map(|s| s.p3 - s.p0).filter(|d| (d.x.abs() - 26.0).abs() < 0.6 && d.y.abs() < 60.0).map(|d| d.y.abs()).next() };
+    assert!(slope(&square).unwrap() < 0.5);
+    for angle in [60.0, 120.0] { assert!((slope(&build(angle)).unwrap() - 26.0 / 60f64.to_radians().tan()).abs() < 1.0, "{angle}"); }
+    for angle in [30.0, 45.0, 150.0] { build(angle); }
+}
+
+#[test]
+fn open_corners_and_letters_of_their_own() {
+    let base = Family::build(&sample()).unwrap();
+    // The square corners of H and E get one only when asked for.
+    let few = Family::build(&Project { traps: Traps { on: true, ..Traps::default() }, ..sample() }).unwrap();
+    let many = Family::build(&Project { traps: Traps { on: true, open: 120.0, depth: 40.0, ..Traps::default() }, ..sample() }).unwrap();
+    fits(&many, "open");
+    assert!((ink(&few, 'H', 1) - ink(&base, 'H', 1)).abs() < 1.0);
+    assert!(ink(&many, 'H', 1) < ink(&base, 'H', 1) - 400.0);
+    // One letter with traps in a family without.
+    let mut p = sample();
+    p.own.insert('n', Own { traps: Some(Traps { on: true, ..Traps::default() }), serifs: None });
+    let f = Family::build(&p).unwrap();
+    assert!(ink(&f, 'n', 1) < ink(&base, 'n', 1) - 100.0);
+    assert!((ink(&f, 'h', 1) - ink(&base, 'h', 1)).abs() < 1.0);
+    assert_eq!(Project::open(&p.save()).unwrap(), p);
 }

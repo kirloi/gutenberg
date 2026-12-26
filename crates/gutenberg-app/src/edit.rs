@@ -30,7 +30,18 @@ pub struct Editor {
 }
 
 /// Lines across the page to work to, and what else there is to see under the points.
-pub struct Lines { pub at: Vec<f64>, pub under: Outline, pub cuts: bool }
+pub struct Lines {
+    pub at: Vec<f64>,
+    /// What each line is called, or nothing where names are left out.
+    pub names: &'static [&'static str],
+    pub under: Outline,
+    pub cuts: bool,
+    pub snap: bool,
+    /// The letter's own space in white.
+    pub paper: bool,
+    /// How far an arrow goes with Shift.
+    pub leap: f64,
+}
 
 impl Editor {
     pub fn new(ch: char, end: usize, layer: Option<usize>) -> Editor { Editor { ch, end, layer, outline: vec![], picked: BTreeSet::new(), drag: None, view: None } }
@@ -65,6 +76,21 @@ impl Editor {
 
     pub fn any_picked(&self) -> bool { !self.picked.is_empty() }
     pub fn fit(&mut self) { self.view = None; }
+    pub fn pan(&mut self, d: Vec2) { if let Some((c, k)) = &mut self.view { *c += KVec::new(-d.x as f64 / *k, d.y as f64 / *k); } }
+    pub fn zoom(&mut self, by: f64) { if let Some((_, k)) = &mut self.view { *k = (*k * by).clamp(0.05, 40.0); } }
+
+    /// Turns what is picked over, or everything when nothing is: whole contours, inside their own box.
+    pub fn flip(&mut self, across: bool) -> bool {
+        let which: BTreeSet<usize> = if self.any_picked() { self.picked.iter().map(|a| a.0).collect() } else { (0..self.outline.len()).collect() };
+        let some: Outline = which.iter().map(|&c| self.outline[c].clone()).collect();
+        let Some(b) = outline::bounds(&some) else { return false };
+        for c in which {
+            // Turned over it runs the other way round, and a hole would fill.
+            self.outline[c] = self.outline[c].map(|p| if across { Point::new(b.x0 + b.x1 - p.x, p.y) } else { Point::new(p.x, b.y0 + b.y1 - p.y) }).reversed();
+            if self.any_picked() { self.picked.extend((0..self.outline[c].len()).map(|i| (c, i))); }
+        }
+        true
+    }
 
     /// The outline as it is now, unless a hand is on it.
     pub fn load(&mut self, o: Outline) {
@@ -229,7 +255,7 @@ impl Editor {
         let fingers = ui.input(|i| i.multi_touch());
 
         // Looking around: two fingers, the wheel, or the middle button.
-        if resp.hovered() || fingers.is_some() {
+        if ui.rect_contains_pointer(area) || fingers.is_some() {
             let (zoom, scroll, pointer) = ui.input(|i| (i.zoom_delta() as f64, i.smooth_scroll_delta(), i.pointer.hover_pos()));
             let mut pan = scroll;
             let mut about = pointer.unwrap_or(area.center());
@@ -373,7 +399,7 @@ impl Editor {
             ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, ..Default::default() }));
             let (d, del, all, esc) = ui.input_mut(|i| {
                 let n = |k| i.num_presses(k) as f64;
-                let d = KVec::new(n(Key::ArrowRight) - n(Key::ArrowLeft), n(Key::ArrowUp) - n(Key::ArrowDown)) * if i.modifiers.shift { 10.0 } else { 1.0 };
+                let d = KVec::new(n(Key::ArrowRight) - n(Key::ArrowLeft), n(Key::ArrowUp) - n(Key::ArrowDown)) * if i.modifiers.shift { lines.leap } else { 1.0 };
                 (d, i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace), i.consume_key(egui::Modifiers::COMMAND, Key::A), i.key_pressed(Key::Escape))
             });
             if d != KVec::ZERO && self.any_picked() { let which = self.picked.clone(); self.move_nodes(&which, d); changed = true; }
@@ -387,7 +413,18 @@ impl Editor {
         let to = |p: Point| to_screen(p, area, centre, k);
         let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
         let quiet = Stroke::new(1.0, b.ink.gamma_multiply(0.16));
+        if lines.paper { p.rect_filled(Rect::from_x_y_ranges(to(Point::new(advance.0, 0.0)).x..=to(Point::new(advance.1, 0.0)).x, area.y_range()), 0.0, b.card); }
         for &y in &lines.at { p.hline(area.x_range(), to(Point::new(0.0, y)).y, quiet); }
+        // Named from the baseline out; one too near another goes without.
+        let mut named: Vec<f32> = vec![];
+        let mut order: Vec<(f64, &str)> = lines.at.iter().copied().zip(lines.names.iter().copied()).collect();
+        order.sort_by_key(|l| match l.1 { "Baseline" => 0, "x-height" => 1, "Capitals" => 2, _ => 3 });
+        for (y, name) in order {
+            let at = to(Point::new(0.0, y)).y;
+            if named.iter().any(|o| (o - at).abs() < 15.0) { continue; }
+            named.push(at);
+            p.text(pos2(area.right() - 10.0, at - 2.0), Align2::RIGHT_BOTTOM, format!("{name}  {y:.0}").replace('-', if name == "x-height" { "-" } else { "−" }), medium(11.0), b.quiet);
+        }
         for x in [advance.0, advance.1] { p.vline(to(Point::new(x, 0.0)).x, area.y_range(), quiet); }
         let o = to(Point::ZERO) - area.min;
         let page = gutenberg_core::kurbo::Affine::new([k, 0.0, 0.0, -k, o.x as f64, o.y as f64]);
@@ -430,7 +467,7 @@ impl Editor {
         if let Some(r) = frame { p.rect(r, 0.0, b.red.gamma_multiply(0.08), Stroke::new(1.0, b.red), egui::StrokeKind::Inside); }
         if let (1, Some(&a)) = (self.picked.len(), self.picked.first()) {
             let n = self.node(a);
-            p.text(area.right_bottom() - vec2(12.0, 10.0), Align2::RIGHT_BOTTOM, format!("x {:.0}   y {:.0}", n.x - advance.0, n.y).replace('-', "−"), medium(12.0), b.ink);
+            p.text(area.left_bottom() + vec2(14.0, -12.0), Align2::LEFT_BOTTOM, format!("x {:.0}   y {:.0}", n.x - advance.0, n.y).replace('-', "−"), medium(12.0), b.ink);
         }
         cursor(ui, &resp, hover);
         changed
@@ -472,6 +509,7 @@ impl Editor {
 
     /// To the font's lines, and to points standing still.
     fn snap(&self, before: &Outline, p: Point, near: f64, lines: &Lines) -> (KVec, Vec<(Point, Point)>) {
+        if !lines.snap { return (KVec::ZERO, vec![]); }
         let still = before.iter().enumerate().flat_map(|(c, o)| o.nodes.iter().enumerate().map(move |(i, n)| ((c, i), n.p))).filter(|(a, _)| !self.picked.contains(a)).map(|(_, p)| p);
         let (mut dx, mut dy): (Option<(f64, Point)>, Option<(f64, Point)>) = (None, None);
         let closer = |old: Option<(f64, Point)>, d: f64| d.abs() < near && old.is_none_or(|o| d.abs() < o.0.abs());
@@ -554,6 +592,18 @@ mod tests {
         e.picked = [(0, 0)].into();
         assert!(e.toggle_curve() && !e.all_curves());
         assert!(e.toggle_curve() && e.all_curves());
+    }
+
+    #[test]
+    fn turned_over_twice_is_the_same() {
+        let mut e = round();
+        e.outline[0].nodes[0].p.x += 40.0;
+        let (old, before, size) = (e.outline.clone(), outline::path(&e.outline).to_svg(), area(&e));
+        assert!(e.flip(true));
+        assert_ne!(outline::path(&e.outline).to_svg(), before);
+        assert!((area(&e) - size).abs() < 1e-6);
+        assert!(e.flip(true));
+        assert!(e.outline[0].nodes.iter().zip(&old[0].nodes).all(|(a, b)| a.p.distance(b.p) < 1e-6));
     }
 
     #[test]

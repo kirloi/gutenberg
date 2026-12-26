@@ -2,10 +2,14 @@ use crate::draw::{self, Icon};
 use crate::edit::Editor;
 use crate::kern::Space;
 use crate::platform::{self, Picked};
-use crate::theme::{self, bold, brand, text};
+use crate::settings::{Over, Pane, Settings};
+use crate::start::Start;
+use crate::theme;
+use crate::tools::{Path, Tool};
 use gutenberg_core::kurbo::{Affine, BezPath, Point, Rect as KRect, Shape as _};
+use gutenberg_core::family::clean_weights;
 use gutenberg_core::{font, names, outline, sheet, sketch, Drawing, Drawings, Family, Project, WEIGHTS};
-use egui::{pos2, vec2, Color32, Ui};
+use egui::{vec2, Color32, Ui};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// The five things there are to do, in the order a font is made.
@@ -18,8 +22,9 @@ impl Tab {
     pub fn icon(self) -> Icon { [Icon::Letters, Icon::Points, Icon::Kern, Icon::Weight, Icon::Export][self as usize] }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Shape { Box, Oval }
+/// Which letters the Letters page shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Show { All, Group(usize), ToDraw }
 
 /// How wide the narrow and the wide family are, beside the one that is set.
 pub const NARROW: f64 = 0.74;
@@ -31,6 +36,19 @@ pub enum What { One, All }
 pub enum Format { Ttf, Woff2 }
 
 pub struct App {
+    pub settings: Settings,
+    /// The first window, while it is open.
+    pub start: Option<Start>,
+    /// A window over the page.
+    pub over: Option<Over>,
+    /// The sample's letters, to show what goes where and what a choice means.
+    pub guide: Family,
+    pub show: Show,
+    pub find: String,
+    /// In the inspector: what goes for every letter, in place of what is in hand.
+    pub styling: bool,
+    /// Whether the Family page was looked at, and a font made.
+    pub seen: [bool; 2],
     pub project: Project,
     pub family: Option<Family>,
     pub built: Project,
@@ -49,13 +67,14 @@ pub struct App {
     pub new_pair: String,
     /// The layer in hand, from the bottom; none is the drawing itself.
     pub layer: Option<usize>,
-    /// A shape about to be drawn, and where it was begun.
-    pub tool: Option<Shape>,
+    pub tool: Tool,
+    /// A box or an oval being pulled out, a path being drawn, a line being measured.
     pub begun: Option<(Point, Point)>,
+    pub pen: Path,
+    pub gauge: Option<(Point, Point)>,
     /// Letters to put a layer on.
     pub put_on: String,
-    /// The family in three widths, on the stage and in what is exported.
-    pub widths: bool,
+    /// The narrow and the wide family, and what they were made from.
     pub others: Option<(Project, [Family; 2])>,
     /// Shapes from a PDF or an SVG that don't say which letters they are, and what was typed for them.
     pub loose: Vec<BezPath>,
@@ -75,39 +94,40 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
-        theme::install(&cc.egui_ctx);
+    pub fn new(cc: &eframe::CreationContext<'_>) -> App { App::with(&cc.egui_ctx, Settings::read(cc.storage)) }
+
+    pub fn with(ctx: &egui::Context, settings: Settings) -> App {
+        theme::install(ctx);
+        settings.apply(ctx);
+        let mut sample = Project::default();
+        sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
+        let guide = Family::build(&sample).expect("the sample has letters");
         let mut app = App {
-            project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: "Hamburgo".into(), letter: 'a',
-            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), layer: None, tool: None, begun: None, put_on: String::new(), widths: false, others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
-            past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(),
+            start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None,
+            project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
+            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), layer: None, tool: Tool::Select, begun: None, put_on: String::new(), others: None, loose: vec![], loose_names: String::new(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
+            past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
         };
         app.sample();
         app.settled = app.project.clone();
+        if app.settings.start { app.begin(); }
         app
     }
 
     pub fn sample(&mut self) {
         self.project = Project { name: "Sample Sans".into(), ..Project::default() };
         self.source = None;
-        self.take(Picked { name: "sample.sketch".into(), bytes: include_bytes!("../assets/sample.sketch").to_vec(), path: None });
+        self.take(Picked { name: "sample.sketch".into(), bytes: SAMPLE.to_vec(), path: None });
     }
 
-    /// A font from numbers, with nothing drawn yet.
-    pub fn start_blocks(&mut self) {
-        let b = gutenberg_core::Blocks::default();
-        self.project = Project { name: "Blocks".into(), mono: Some(b.width + b.slit), blocks: Some(b), designer: self.project.designer.clone(), ..Project::default() };
-        self.fresh();
+    /// An empty family, as the settings say a new one should be.
+    pub fn new_project(&self) -> Project {
+        let s = &self.settings;
+        Project { designer: s.designer.clone(), weights: clean_weights(&s.weights), wanted: s.wanted, ..Project::default() }
     }
 
-    pub fn start_empty(&mut self) {
-        self.project = Project { designer: self.project.designer.clone(), ..Project::default() };
-        self.fresh();
-        self.letter = 'n';
-        self.tab = Tab::Draw;
-    }
-
-    fn fresh(&mut self) { self.editor = None; self.layer = None; self.tool = None; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
+    /// Nothing of the family before stays in hand.
+    pub fn fresh(&mut self) { self.editor = None; self.layer = None; self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
 
     pub fn is_sample(&self) -> bool { self.source_name == "sample.sketch" }
 
@@ -119,14 +139,14 @@ impl App {
             "sketch" => sketch::read(&f.bytes).map(|d| {
                 // A new drawing is a new font; the same file read again keeps every decision.
                 if !again && !d.letters.is_empty() {
-                    self.project = Project { name: if f.name == "sample.sketch" { "Sample Sans".into() } else { stem }, designer: self.project.designer.clone(), ..Project::default() };
-                    self.editor = None; self.layer = None; self.weight = 400.0;
+                    if f.name == "sample.sketch" { self.project = Project { name: "Sample Sans".into(), ..Project::default() }; } else { self.make_room(&stem); }
+                    self.fresh();
                 }
                 self.bring(d, &f);
             }),
             "svg" | "pdf" => (if kind == "svg" { sheet::read_svg(&f.bytes) } else { sheet::read_pdf(f.bytes.clone()) }).map(|mut d| {
                 // These come in pieces, so they add to the font that is open, unless that is only the sample.
-                if self.is_sample() { self.project = Project { name: stem.clone(), ..Project::default() }; self.editor = None; self.layer = None; self.weight = 400.0; }
+                if self.is_sample() || self.project.is_blank() { self.make_room(&stem); self.fresh(); }
                 // A.svg is an A.
                 if let (Some(ch), true) = (names::to_char(&stem), d.letters.is_empty()) {
                     let path = d.loose.drain(..).flat_map(|p| p.elements().to_vec()).collect();
@@ -134,10 +154,60 @@ impl App {
                 }
                 self.bring(d, &f);
             }),
-            "gutenberg" | "burin" => Project::open(&String::from_utf8_lossy(&f.bytes)).map(|p| { self.project = p; self.editor = None; self.layer = None; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = f.name.clone(); }),
+            "gutenberg" | "burin" => Project::open(&String::from_utf8_lossy(&f.bytes)).map(|p| { self.project = p; self.fresh(); self.source_name = f.name.clone(); }),
             _ => Err(format!("{} isn’t a Sketch, SVG, PDF or Gutenberg file.", f.name)),
         };
-        if let Err(e) = result { self.message = Some(e); }
+        match result {
+            Err(e) => self.message = Some(e),
+            Ok(()) => { self.start = None; if let Some(p) = &f.path { self.settings.opened(p); } }
+        }
+        self.settle_weight();
+    }
+
+    /// A drawing goes into the family just begun, with what was decided about it, or else into a new one.
+    fn make_room(&mut self, name: &str) {
+        if !self.project.is_blank() { self.project = self.new_project(); }
+        if matches!(self.project.name.as_str(), "" | "Untitled") { self.project.name = name.into(); }
+    }
+
+    /// Opens a file from the list of those opened lately.
+    pub fn read_again(&mut self, _path: &std::path::Path) {
+        #[cfg(not(target_arch = "wasm32"))]
+        { let f = platform::read(_path); if f.is_err() { self.settings.recent.retain(|p| p != _path); } let _ = self.files.0.send(f); }
+    }
+
+    /// The weights to go through here: those of the family, and the ones that are worked on by hand.
+    pub fn stops(&self) -> Vec<f64> {
+        let mut all = clean_weights(&self.project.weights);
+        if matches!(self.tab, Tab::Letters | Tab::Draw | Tab::Kern) {
+            all.push(400);
+            if self.tab == Tab::Draw && (self.weight == 200.0 || self.weight == 900.0) { all.push(self.weight as u16); }
+        }
+        all.sort();
+        all.dedup();
+        all.into_iter().map(f64::from).collect()
+    }
+
+    /// Keeps the weight in hand among those there are. Kerning is set at a weight, never between two.
+    pub fn settle_weight(&mut self) {
+        let all = self.stops();
+        let near = *all.iter().min_by(|a, b| (*a - self.weight).abs().total_cmp(&(*b - self.weight).abs())).unwrap_or(&400.0);
+        if self.weight < all[0] || self.weight > all[all.len() - 1] || self.tab == Tab::Kern { self.weight = near; }
+    }
+
+    pub fn save_project(&mut self, ctx: &egui::Context) {
+        platform::save(vec![(format!("{}.gutenberg", font::file_name(&self.project.name)), self.project.save().into_bytes())], self.saved.0.clone(), ctx.clone());
+    }
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        let hit = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+        if hit(Key::O) { platform::open(self.files.0.clone(), ctx.clone()); }
+        if hit(Key::N) { self.begin(); }
+        if hit(Key::Comma) { self.over = Some(Over::Settings(Pane::General)); }
+        if self.start.is_some() { return; }
+        if hit(Key::S) { self.save_project(ctx); }
+        if hit(Key::E) { self.go(Tab::Export); }
     }
 
     fn bring(&mut self, d: Drawings, f: &Picked) {
@@ -161,7 +231,7 @@ impl App {
         self.project.take(&Drawings { letters, ..Default::default() });
     }
 
-    fn upkeep(&mut self, ctx: &egui::Context) {
+    pub fn upkeep(&mut self, ctx: &egui::Context) {
         while let Ok(f) = self.files.1.try_recv() { match f { Ok(f) => self.take(f), Err(e) => self.message = Some(e) } }
         while let Ok(r) = self.saved.1.try_recv() { self.message = Some(r.unwrap_or_else(|e| format!("It wasn’t saved: {e}"))); }
         for d in ctx.input(|i| i.raw.dropped_files.clone()) {
@@ -177,6 +247,7 @@ impl App {
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        self.keys(ctx);
         let (undo, redo) = ctx.input_mut(|i| {
             use egui::{Key, Modifiers};
             let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
@@ -199,9 +270,10 @@ impl App {
             self.family = Family::rebuild(&self.project, self.family.as_ref().map(|f| (&self.built, f)));
             self.built = self.project.clone();
             if let Some(f) = &self.family {
-                if !f.glyphs.contains_key(&self.letter) && self.tab != Tab::Draw { self.letter = *f.glyphs.keys().find(|c| !c.is_whitespace()).unwrap_or(&' '); }
+                if !f.glyphs.contains_key(&self.letter) && matches!(self.tab, Tab::Kern | Tab::Family) { self.letter = *f.glyphs.keys().find(|c| !c.is_whitespace()).unwrap_or(&' '); }
             }
         }
+        self.settle_weight();
     }
 
     pub fn undo(&mut self) { if let Some(p) = self.past.pop() { self.future.push(std::mem::replace(&mut self.project, p)); self.settled = self.project.clone(); } }
@@ -209,7 +281,7 @@ impl App {
 
     pub fn files_out(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         let f = self.family.as_ref().ok_or("There are no letters yet.")?;
-        if self.widths {
+        if self.project.widths {
             // Each width is a family of its own, as type menus expect.
             let mut all = vec![];
             for (name, k) in [("Condensed", NARROW), ("", 1.0), ("Extended", WIDE)] {
@@ -229,8 +301,8 @@ impl App {
         let ext = if self.format == Format::Ttf { "ttf" } else { "woff2" };
         let pack = |b: Vec<u8>| if self.format == Format::Ttf { Ok(b) } else { font::woff2(&b) };
         match self.what {
-            What::One => Ok(vec![(format!("{ps}-Variable.{ext}"), pack(font::variable(f, &info)?)?)]),
-            What::All => WEIGHTS.iter().map(|(style, w, _)| Ok((format!("{ps}-{style}.{ext}"), pack(font::fixed(f, &info, *w)?)?))).collect(),
+            What::One if f.weights.len() > 1 => Ok(vec![(format!("{ps}-Variable.{ext}"), pack(font::variable(f, &info)?)?)]),
+            _ => WEIGHTS.iter().filter(|w| f.weights.contains(&w.1)).map(|(style, w, _)| Ok((format!("{ps}-{style}.{ext}"), pack(font::fixed(f, &info, *w)?)?))).collect(),
         }
     }
 }
@@ -238,10 +310,16 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) { self.upkeep(ctx); }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) { self.window(ui); }
+    fn save(&mut self, storage: &mut dyn eframe::Storage) { self.settings.keep(storage); }
+    fn auto_save_interval(&self) -> std::time::Duration { std::time::Duration::from_secs(5) }
+    // Only what is in the settings is kept; where a list was scrolled to is not worth it.
+    fn persist_egui_memory(&self) -> bool { false }
     fn clear_color(&self, v: &egui::Visuals) -> [f32; 4] { v.window_fill.to_normalized_gamma_f32() }
     #[cfg(target_arch = "wasm32")]
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> { Some(self) }
 }
+
+const SAMPLE: &[u8] = include_bytes!("../assets/sample.sketch");
 
 /// Halfway through a save a file can't be read yet.
 #[cfg(not(target_arch = "wasm32"))]
@@ -268,19 +346,6 @@ pub fn scroll(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| { add(ui); ui.add_space(8.0); });
 }
 
-/// The heroes' large type, with a line under it.
-pub fn big(ui: &mut Ui, title: &str, under: &str) {
-    let b = brand(ui);
-    let r = ui.max_rect();
-    let mut size = 34.0;
-    let mut g = ui.painter().layout_no_wrap(title.into(), bold(size), b.ink);
-    while g.size().x > r.width() && size > 15.0 { size -= 2.0; g = ui.painter().layout_no_wrap(title.into(), bold(size), b.ink); }
-    let u = ui.painter().layout(under.into(), text(13.0), b.ink, r.width());
-    let y = r.bottom() - u.size().y;
-    ui.painter().galley(pos2(r.left(), y - g.size().y + 2.0), g, b.ink);
-    ui.painter().galley(pos2(r.left(), y), u, b.ink);
-}
-
 /// Words in the font itself, as large as the room allows.
 pub fn line(ui: &mut Ui, f: &Family, words: &str, weight: f64, align: f64, ink: Color32) {
     let r = ui.max_rect();
@@ -299,7 +364,7 @@ pub fn line(ui: &mut Ui, f: &Family, words: &str, weight: f64, align: f64, ink: 
     let m = &f.metrics;
     let ink_box: KRect = path.bounding_box();
     let (up, down) = (ink_box.y1.max(m.cap), (-ink_box.y0).max(-m.descender));
-    let widest = width(900.0).max(width(200.0)).max(x);
+    let widest = f.weights.iter().map(|w| width(*w as f64)).fold(x, f64::max);
     let size = (r.width() as f64 / widest).min(r.height() as f64 / (up + down)) * 1000.0;
     let k = size / 1000.0;
     let left = if align > 0.5 { (r.width() as f64 - x * k) / 2.0 } else { 0.0 };

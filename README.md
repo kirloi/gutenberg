@@ -9,18 +9,22 @@
 
 Named after Johannes Gutenberg, who printed with movable type. This is an early version: the name, and everything else, can still change. It has nothing to do with the WordPress editor or Project Gutenberg.
 
+- **Start in three steps.** Draw here, bring a drawing or begin from blocks; choose the letters; choose the weights. Letters still to draw wait as grey shapes to draw over.
 - **Draw where you already draw.** Name each layer after its letter and open the `.sketch` file. Save it again in Sketch, and Gutenberg reads it again.
 - **SVG and PDF too.** In an SVG, names do the same. In a PDF there are none, so Gutenberg shows its shapes in order and you type which letters they are.
-- **One drawing, eight weights.** No Light or Bold to draw. Where your eye disagrees, change the stroke or width of that letter at that end, and the weights between follow.
-- **A style for the whole font.** Serifs of any kind (slab, book, hairline, wedge, flare, typewriter, or your own numbers), ink traps as wide in Black as in Regular, thinner bars, narrow or wide letters, one width for all. None of it touches the drawing, so all of it can be changed back.
+- **One drawing, as many weights as you want.** One, a few or all eight, and you can change your mind later. No Light or Bold to draw. Where your eye disagrees, change the stroke or width of that letter at that end, and the weights between follow.
+- **A style for the whole font.** Serifs of any kind (slab, book, hairline, wedge, flare, typewriter, or your own numbers), ink traps as wide in Black as in Regular, straight or carrying the arch on into the stem, ending flat, round, in a point or at an angle, thinner bars, narrow or wide letters, one width for all. One letter can have its own. None of it touches the drawing, so all of it can be changed back.
 - **Layers.** Put boxes, ovals and guides over a letter; add, cut or cross them, hide them, or put the same one on other letters.
 - **Blocks.** Start a square, monospaced font from a few numbers, from thin lines to solid blocks with slits.
 - **Spaced for you.** By the white at the sides of each letter, with room to correct it.
+- **Tools for letters.** Select, hand, pen, box, oval, triangle, pill, and a measure that gives every stem and gap it crosses.
 - **Points and curves by hand.** Pull a point, a handle, the curve itself or a whole side. Smooth stays smooth, and everything snaps to the font’s lines. Black and Extra Light can be touched up on their own.
 - **Kern by writing.** Write anything and pull the gaps, or work through the list of pairs. á and ã follow a, unless you say otherwise.
 - **Kern once, check eight times.** Set a pair in Regular and the other weights follow, a little less in Extra Light and more in Black. See all eight under each other, and set by hand the ones your eye disagrees with.
 - **Accents built.** Draw ´ \` ^ ~ ¨ ¸ once and get á, ã, ç and the others.
-- **Export** one variable font or eight fonts, in one width or three, as TTF or WOFF2.
+- **Export** one variable font or one font per weight, in one width or three, as TTF or WOFF2.
+
+<p align="center"><img src="assets/screenshots/start.png" width="800" alt="The start window: new family, open, or look around the sample"></p>
 
 <p align="center"><img src="assets/screenshots/style.png" width="800" alt="The letters with serifs, and the numbers that make them"></p>
 

@@ -1,6 +1,6 @@
 //! What each tab puts on the stage and beside it.
 
-use crate::app::{big, line, percent, scroll, signed, weight_name, App, Format, Tab, What, NARROW, WIDE};
+use crate::app::{line, percent, scroll, signed, weight_name, App, Format, Show, Tab, What, NARROW, WIDE};
 use crate::draw;
 use crate::kern::COMMON;
 use crate::parts::*;
@@ -9,7 +9,7 @@ use crate::theme::{brand, medium, semi, text};
 use crate::window::{group, place, GROUPS};
 use gutenberg_core::kerning::{letters, pair, stop, REGULAR};
 use gutenberg_core::kurbo::{Affine, BezPath, Shape as _};
-use gutenberg_core::{names, outline, Family, Glyph, Project, WEIGHTS};
+use gutenberg_core::{names, outline, Family, Glyph, Project};
 use egui::{pos2, vec2, Align2, Rect, RichText, Sense, Stroke, Ui};
 
 fn many(n: usize, one: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") } }
@@ -29,30 +29,32 @@ impl App {
 
     pub fn letters(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
         let mut picked = None;
-        place(ui, "letters", stage.shrink2(vec2(if phone { 12.0 } else { 18.0 }, 0.0)), |ui| {
+        place(ui, "letters", stage.shrink2(vec2(if phone { 12.0 } else { 20.0 }, 0.0)), |ui| {
             crate::app::scroll(ui, "overview", |ui| {
                 ui.add_space(8.0);
                 if phone { self.font_card(ui); }
-                let Some(f) = &self.family else { return };
-                let missing = f.missing();
-                let across = ((ui.available_width() + 4.0) / if phone { 62.0 } else { 88.0 }).floor().max(4.0) as usize;
+                let to_draw = self.to_draw();
+                let across = ((ui.available_width() + 8.0) / if phone { 62.0 } else { 96.0 }).floor().max(4.0) as usize;
+                let find = self.find.trim();
+                let shown = |c: char| if find.is_empty() { match self.show { Show::All => true, Show::Group(i) => group(c) == i, Show::ToDraw => to_draw.contains(&c) } }
+                    else { find.chars().any(|k| k == c || k == names::base(c)) || names::of(c).eq_ignore_ascii_case(find) || (find.chars().count() > 2 && names::of(c).to_lowercase().starts_with(&find.to_lowercase())) };
+                let mut any = false;
                 for (i, name) in GROUPS.iter().enumerate() {
-                    let all: Vec<&Glyph> = f.glyphs.values().filter(|g| !g.masters[1].outline.is_empty() && group(g.ch) == i).collect();
-                    let not: Vec<char> = missing.iter().copied().filter(|c| group(*c) == i).collect();
-                    if all.is_empty() && not.is_empty() { continue; }
+                    let mut all: Vec<(char, Option<&Glyph>)> = self.family.iter().flat_map(|f| f.glyphs.values()).filter(|g| !g.masters[1].outline.is_empty()).map(|g| (g.ch, Some(g))).chain(to_draw.iter().map(|c| (*c, None))).filter(|(c, _)| group(*c) == i && shown(*c)).collect();
+                    if all.is_empty() { continue; }
+                    any = true;
+                    all.sort_by_key(|k| k.0);
                     group_name(ui, name);
-                    if let Some(p) = self.tray(ui, &all, across, if phone { 66.0 } else { 92.0 }, true) { picked = Some(p); }
-                    if !not.is_empty() {
-                        group_name(ui, "Still to draw");
-                        let gap = 5.0;
-                        let n = ((ui.available_width() + gap) / 46.0).floor().max(4.0);
-                        let w = (ui.available_width() - gap * (n - 1.0)) / n;
-                        for row in not.chunks(n as usize) { ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = gap; for c in row { if tile(ui, &c.to_string(), false, w).on_hover_text("Draw it here").clicked() { picked = Some((*c, true)); } } }); }
-                    }
+                    ui.add_space(2.0);
+                    if let Some(p) = self.tray(ui, &all, across, if phone { 66.0 } else { 100.0 }, true) { picked = Some(p); }
                 }
+                if !any { ui.add_space(30.0); note(ui, "No letter by that name here. Try the letter itself, or a name like comma."); }
             });
         });
-        if !phone { place(ui, "font", side, |ui| scroll(ui, "font", |ui| { self.font_card(ui); self.style(ui); self.how_to(ui); })); }
+        if !phone { place(ui, "font", side, |ui| {
+            choice(ui, &mut self.styling, &[(false, "Family"), (true, "Every letter")]);
+            scroll(ui, "font", |ui| if self.styling { self.style(ui) } else { self.font_card(ui); self.how_to(ui); });
+        }); }
         if let Some((c, twice)) = picked {
             if c != self.letter { self.layer = None; }
             self.letter = c;
@@ -61,38 +63,73 @@ impl App {
         }
     }
 
-    /// The font as a whole: its name, where it came from, and how to begin another.
+    /// The family as a whole: its name, where it came from, how far along it is, and what to do next.
     fn font_card(&mut self, ui: &mut Ui) {
-        let drawn = self.project.letters.len();
+        let b = brand(ui);
+        let drawn = self.project.letters.len().max(self.family.as_ref().map_or(0, |f| f.glyphs.values().filter(|g| !g.built).count()));
         let built = self.family.as_ref().map_or(0, |f| f.glyphs.values().filter(|g| g.built && g.ch != ' ').count());
-        let from = if self.is_sample() { "The sample, Inter Regular. Open your own to start.".to_string() }
-            else if self.project.blocks.is_some() && drawn == 0 { "Made from numbers. Change them under Blocks.".into() }
-            else if self.source_name.is_empty() { "Nothing open yet.".into() }
+        let from = if self.is_sample() { "The sample, Inter Regular. Begin your own from the start window.".to_string() }
+            else if self.project.blocks.is_some() && self.project.letters.is_empty() { "Made from numbers. Change them under Every letter.".into() }
+            else if self.source_name.is_empty() { "Drawn here.".into() }
             else if self.source.is_some() { format!("From {}, read again each time you save it.", self.source_name) } else { format!("From {}.", self.source_name) };
         ui.add_space(4.0);
-        let r = ui.add(egui::TextEdit::singleline(&mut self.project.name).font(crate::theme::bold(17.0)).margin(egui::Margin::symmetric(12, 9)).desired_width(f32::INFINITY));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "The font’s name"));
+        let r = ui.add(egui::TextEdit::singleline(&mut self.project.name).font(crate::theme::bold(17.0)).margin(egui::Margin::symmetric(10, 8)).desired_width(f32::INFINITY));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "The family’s name"));
         note(ui, &from);
-        if drawn > 0 { note(ui, &format!("{drawn} drawn{}", if built > 0 { format!(", {built} built from them.") } else { ".".into() })); }
-        ui.horizontal_wrapped(|ui| {
-            if primary(ui, "Open a drawing…", true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
-        });
+        // How much of it there is.
+        let want = self.project.wanted.letters();
+        let have = want.iter().filter(|c| self.family.as_ref().is_some_and(|f| f.glyphs.contains_key(c))).count();
+        let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+        ui.painter().text(line.left_top() + vec2(0.0, 10.0), Align2::LEFT_CENTER, format!("{have} of {} letters", want.len()), semi(13.0), b.ink);
+        ui.painter().text(line.right_top() + vec2(0.0, 10.0), Align2::RIGHT_CENTER, if built > 0 { format!("{drawn} drawn, {built} built") } else { format!("{drawn} drawn") }, text(12.0), b.quiet);
+        let track = Rect::from_min_max(pos2(line.left(), line.bottom() - 13.0), pos2(line.right(), line.bottom() - 7.0));
+        ui.painter().rect_filled(track, 3.0, b.tile_hover);
+        if have > 0 { ui.painter().rect_filled(Rect::from_min_size(track.min, vec2((track.width() * have as f32 / want.len() as f32).max(6.0), 6.0)), 3.0, b.red); }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - 12.0) / 3.0;
-            if tile(ui, "Empty", false, w).on_hover_text("Draw every letter here").clicked() { self.start_empty(); }
-            if tile(ui, "Blocks", false, w).on_hover_text("A square font made from numbers").clicked() { self.start_blocks(); }
-            if tile(ui, "Sample", false, w).clicked() { self.sample(); }
+            if primary(ui, "Open a drawing…", true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
+            if button(ui, "Family…", true).clicked() { self.over = Some(crate::settings::Over::Family); }
         });
+        self.first_steps(ui);
         let notes: Vec<String> = self.notes.iter().chain(self.family.iter().flat_map(|f| &f.notes)).cloned().collect();
         if !notes.is_empty() {
             section(ui, "To look at", None);
-            for n in &notes { ui.add(egui::Label::new(RichText::new(n).font(text(14.0))).wrap()); }
+            for n in &notes { ui.add(egui::Label::new(RichText::new(n).font(text(13.0))).wrap()); }
         }
     }
 
+    /// What to do first, in order, ticked off as it gets done.
+    fn first_steps(&mut self, ui: &mut Ui) {
+        if !self.settings.steps || self.is_sample() { return; }
+        let has = |s: &str| s.chars().all(|c| self.family.as_ref().is_some_and(|f| f.glyphs.contains_key(&c)));
+        let small = self.project.wanted != gutenberg_core::Wanted::Capitals;
+        let first = if small { ("Draw n and o", "Most small letters follow them.", has("no"), 'n') } else { ("Draw N and D", "Their stems and curves come back.", has("ND"), 'N') };
+        let all = [(first.0, first.1, first.2, Tab::Draw, Some(first.3)), ("Draw H and O", "The capitals follow these.", has("HO"), Tab::Draw, Some('H')),
+            ("Kern a pair", "Write a word and pull the gaps.", !self.project.kerning.is_empty(), Tab::Kern, None), ("Look at the family", "The same words in every weight it has.", self.seen[0] && self.family.is_some(), Tab::Family, None), ("Export a font", "Install it and write with it.", self.seen[1], Tab::Export, None)];
+        if all.iter().all(|s| s.2) { return; }
+        let b = brand(ui);
+        section(ui, "First steps", None);
+        let mut to = None;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let next = all.iter().position(|s| !s.2);
+            for (i, (name, why, done, tab, c)) in all.iter().enumerate() {
+                let now = next == Some(i);
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if now { 48.0 } else { 30.0 }), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *name));
+                if now || resp.hovered() { ui.painter().rect_filled(r, crate::theme::ROUND, b.tile); }
+                let at = pos2(r.left() + 16.0, r.top() + 15.0);
+                if *done { ui.painter().circle_filled(at, 8.0, b.solid_red); draw::icon(ui.painter(), at, 12.0, draw::Icon::Check, egui::Color32::WHITE); } else { ui.painter().circle_stroke(at, 7.5, Stroke::new(1.5, if now { b.red } else { b.quiet })); }
+                ui.painter().text(pos2(r.left() + 32.0, at.y), Align2::LEFT_CENTER, *name, if now { semi(13.0) } else { text(13.0) }, if *done { b.quiet } else { b.ink });
+                if now { ui.painter().text(pos2(r.left() + 32.0, at.y + 17.0), Align2::LEFT_CENTER, *why, text(11.5), b.quiet); }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { to = Some((*tab, *c)); }
+            }
+        });
+        if let Some((tab, c)) = to { if let Some(c) = c { self.letter = c; self.layer = None; } self.go(tab); }
+    }
+
     fn how_to(&self, ui: &mut Ui) {
-        section(ui, "How to draw it", None);
+        section(ui, "Drawing it elsewhere", None);
         for n in ["Only the Regular, in rows, in Sketch or an SVG.", "Name each layer after its letter: A, b, 7, ç, period.", "Convert text and borders to outlines.",
                   "In a PDF names are lost, so you type which letters its shapes are.", "Draw ´ ` ^ ~ ¨ ¸ once. Gutenberg builds á, ã, ç and the others."] { note(ui, n); }
     }
@@ -122,7 +159,7 @@ impl App {
                     let name = given.get(at * across as usize + i).copied().filter(|c| *c != ' ');
                     let (r, _) = ui.allocate_exact_size(vec2(w, 82.0), Sense::hover());
                     if !ui.is_rect_visible(r) { return; }
-                    ui.painter().rect_filled(r, 8.0, b.card.gamma_multiply(if name.is_some() { 1.0 } else { 0.45 }));
+                    ui.painter().rect_filled(r, crate::theme::ROUND, b.card.gamma_multiply(if name.is_some() { 1.0 } else { 0.45 }));
                     let bx = path.bounding_box();
                     let k = (40.0 / tall).min((w as f64 - 10.0) / bx.width());
                     let to = Affine::translate((r.width() as f64 / 2.0, 30.0)) * Affine::new([k, 0.0, 0.0, -k, 0.0, 0.0]) * Affine::translate(-bx.center().to_vec2());
@@ -141,21 +178,24 @@ impl App {
 
     pub fn kerning(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
         let b = brand(ui);
-        let Some(f) = &self.family else { return };
-        let at = stop(self.weight);
+        let Some(f) = &self.family else { return self.nothing(ui, stage) };
+        let stops = self.stops();
+        // With one weight there is nothing to compare or to follow.
+        let several = stops.len() > 1;
+        if !several { self.all_weights = false; }
         let head = Rect::from_min_size(stage.min + vec2(12.0, 8.0), vec2(stage.width() - 24.0, 34.0));
         let w = if phone { 104.0 } else { 116.0 };
-        place(ui, "how many", Rect::from_min_max(pos2(head.right() - w * 2.0 - 6.0, head.top()), head.max), |ui| choice(ui, &mut self.all_weights, &[(false, "One weight"), (true, "All weights")]));
+        if several { place(ui, "how many", Rect::from_min_max(pos2(head.right() - w * 2.0 - 6.0, head.top()), head.max), |ui| choice(ui, &mut self.all_weights, &[(false, "One weight"), (true, "All weights")])); }
         ui.painter().text(head.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, if phone { weight_name(self.weight) } else if self.all_weights { "Tap or pull a line".into() } else { "Write, and pull the gaps".to_string() }, medium(13.0), b.quiet);
         let sheet = Rect::from_min_max(pos2(stage.left() + 18.0, head.bottom() + 4.0), pos2(stage.right() - 18.0, stage.bottom() - 10.0));
         let out = place(ui, "sheet", sheet, |ui| {
             ui.set_clip_rect(stage.intersect(ui.ctx().content_rect()));
-            if self.all_weights { self.space.show_all(ui, f, self.weight) } else { self.space.show(ui, f, self.weight) }
+            if self.all_weights { self.space.show_all(ui, f, self.weight, &stops) } else { self.space.show(ui, f, self.weight) }
         });
         if let Some(w) = out.weight { self.weight = w; }
-        if out.step != 0 { self.weight = WEIGHTS[(at as i32 + out.step).clamp(0, 7) as usize].1 as f64; }
+        if out.step != 0 { let i = stops.iter().position(|s| *s == self.weight).unwrap_or(0) as i32; self.weight = stops[(i + out.step).clamp(0, stops.len() as i32 - 1) as usize]; }
         let at = stop(self.weight);
-        let here = WEIGHTS[at].1 as f64;
+        let here = self.weight;
         let now = self.space.pair();
         if let Some((l, r)) = now { if !r.is_whitespace() { self.letter = r } else if !l.is_whitespace() { self.letter = l } }
 
@@ -174,7 +214,7 @@ impl App {
                     if fader(ui, &format!("{} {}", word(l), word(r)), &signed(v), &mut v, -200.0..=200.0, 0.0, 48.0).changed() { set = Some(v); }
                     let key = kerning.target(l, r, self.only);
                     let hands = kerning.by_hand.get(&key).map_or(0, |h| h.iter().flatten().count());
-                    if at == REGULAR {
+                    if !several { note(ui, "Pull the gap, or this."); } else if at == REGULAR {
                         note(ui, &if hands == 0 { "In Regular. The other weights follow it.".to_string() } else { format!("In Regular. The others follow it, except {hands} set by hand.") });
                         if hands > 0 && button(ui, "Let all follow", true).clicked() { kerning.follow(&key, None); }
                     } else if kerning.is_by_hand(&key, at) {
@@ -189,9 +229,11 @@ impl App {
                 None => note(ui, "Put the line between two letters."),
             }
 
-            heading(ui, "Across the weights");
-            choice(ui, &mut kerning.progressive, &[(true, "Progressive"), (false, "All the same")]);
-            if kerning.progressive {
+            if several {
+                heading(ui, "Across the weights");
+                choice(ui, &mut kerning.progressive, &[(true, "Progressive"), (false, "All the same")]);
+            }
+            if several && kerning.progressive {
                 fader(ui, "In Extra Light", &percent(kerning.thin), &mut kerning.thin, 0.5..=1.5, gutenberg_core::kerning::THIN, 36.0);
                 fader(ui, "In Black", &percent(kerning.heavy), &mut kerning.heavy, 0.5..=1.5, gutenberg_core::kerning::HEAVY, 36.0);
                 note(ui, "Of what Regular has, for every pair. A weight you set yourself stays put.");
@@ -214,7 +256,7 @@ impl App {
                 let v = kerning.value(key, at);
                 let on = now.is_some_and(|(a, z)| kerning.find(a, z).as_ref() == Some(key));
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{key} {v}")));
-                ui.painter().rect_filled(row, 8.0, if on { b.ink } else if resp.hovered() || resp.has_focus() { b.tile_hover } else { b.tile });
+                ui.painter().rect_filled(row, crate::theme::ROUND, if on { b.ink } else if resp.hovered() || resp.has_focus() { b.tile_hover } else { b.tile });
                 let ink = if on { b.on_ink } else { b.ink };
                 let mut path = BezPath::new();
                 let mut x = 0.0;
@@ -262,40 +304,60 @@ impl App {
 
     pub fn weights(&mut self, ui: &mut Ui, stage: Rect, side: Rect) {
         let b = brand(ui);
-        if self.widths { self.build_widths(ui); }
-        let Some(f) = &self.family else { return };
-        let inner = stage.shrink2(vec2(20.0, 14.0));
-        if self.widths { return self.width_grid(ui, inner, side); }
+        if self.project.widths { self.build_widths(ui); }
+        let Some(f) = &self.family else { return self.nothing(ui, stage) };
+        let inner = stage.shrink2(vec2(24.0, 18.0));
+        if self.project.widths { return self.width_grid(ui, inner, side); }
+        let mut weight = None;
+        let stops = self.stops();
+        if let [only] = stops[..] {
+            // One weight, from the size of a title down to the size of a text.
+            let mut y = inner.top();
+            for (i, share) in [0.36, 0.2, 0.14, 0.1, 0.08, 0.06].into_iter().enumerate() {
+                let h = inner.height() * share;
+                place(ui, &format!("size {i}"), Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), h)), |ui| line(ui, f, &vec![self.words.as_str(); i + 1].join(" "), only, 0.0, b.ink));
+                y += h + inner.height() * 0.014;
+            }
+            return self.family_panel(ui, side);
+        }
         let top = Rect::from_min_size(inner.min, vec2(inner.width(), inner.height() * 0.34));
         place(ui, "word", top, |ui| line(ui, f, &self.words, self.weight, 0.0, b.ink));
-        let mut weight = None;
-        let row = (inner.bottom() - top.bottom() - 8.0) / 8.0;
-        for (i, (_, n, _)) in WEIGHTS.iter().enumerate() {
+        let row = ((inner.bottom() - top.bottom() - 8.0) / stops.len() as f32).min(110.0);
+        for (i, &n) in stops.iter().enumerate() {
             let r = Rect::from_min_size(pos2(inner.left(), top.bottom() + 8.0 + i as f32 * row), vec2(inner.width(), row));
-            let on = self.weight == *n as f64;
+            let on = self.weight == n;
             let resp = ui.interact(r, egui::Id::unique(("family", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, weight_name(*n as f64)));
-            if on || resp.hovered() { ui.painter().rect_filled(r.expand2(vec2(8.0, -1.0)), 8.0, b.card.gamma_multiply(if on { 1.0 } else { 0.5 })); }
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, weight_name(n)));
+            if on || resp.hovered() { ui.painter().rect_filled(r.expand2(vec2(8.0, -1.0)), crate::theme::ROUND, b.card.gamma_multiply(if on { 1.0 } else { 0.5 })); }
             let wide = inner.width() > 420.0;
-            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, if wide { weight_name(*n as f64) } else { n.to_string() }, if on { semi(12.0) } else { medium(12.0) }, if on { b.ink } else { b.quiet });
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, if wide { weight_name(n) } else { format!("{n:.0}") }, if on { semi(12.0) } else { medium(12.0) }, if on { b.ink } else { b.quiet });
             let words = Rect::from_min_max(pos2(r.left() + if wide { 96.0 } else { 38.0 }, r.top() + 2.0), r.max - vec2(0.0, 2.0));
-            place(ui, &format!("family {i}"), words, |ui| line(ui, f, &self.words, *n as f64, 0.0, b.ink));
-            if resp.clicked() { weight = Some(*n as f64); }
+            place(ui, &format!("family {i}"), words, |ui| line(ui, f, &self.words, n, 0.0, b.ink));
+            if resp.clicked() { weight = Some(n); }
         }
         self.family_panel(ui, side);
         if let Some(w) = weight { self.weight = w; }
     }
 
+    /// A page that needs letters, before there are any.
+    fn nothing(&self, ui: &mut Ui, stage: Rect) {
+        let b = brand(ui);
+        ui.painter().text(stage.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "No letters yet", crate::theme::bold(24.0), b.ink);
+        ui.painter().text(stage.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, "Draw one, or open a drawing.", text(14.0), b.quiet);
+    }
+
     fn family_panel(&mut self, ui: &mut Ui, side: Rect) {
-        place(ui, "family", side, |ui| scroll(ui, "family", |ui| {
-            ui.add_space(4.0);
-            choice(ui, &mut self.widths, &[(false, "Weights"), (true, "And widths")]);
+        place(ui, "family", side, |ui| { choice(ui, &mut self.styling, &[(false, "Family"), (true, "Every letter")]); scroll(ui, "family", |ui| {
+            if self.styling { return self.style(ui); }
             field(ui, "Words to look at", &mut self.words, "Hamburgo");
-            section(ui, "Stems at both ends", None);
-            fader(ui, "Extra Light", &percent(self.project.thin), &mut self.project.thin, 0.32..=0.85, gutenberg_core::weight::THIN.stem, 36.0);
-            fader(ui, "Black", &percent(self.project.heavy), &mut self.project.heavy, 1.3..=2.8, gutenberg_core::weight::HEAVY.stem, 36.0);
-            self.style(ui);
-        }));
+            // Only the ends that the chosen weights lean on.
+            let (light, heavy) = (self.project.weights.iter().any(|w| *w < 400), self.project.weights.iter().any(|w| *w > 400));
+            if !light && !heavy { return note(ui, "Regular is as you drew it. Choose more weights at any time."); }
+            section(ui, "How thin, how heavy", None);
+            note(ui, "Stems at the ends, beside the Regular’s. The weights between follow.");
+            if light { fader(ui, "Extra Light", &percent(self.project.thin), &mut self.project.thin, 0.32..=0.85, gutenberg_core::weight::THIN.stem, 36.0); }
+            if heavy { fader(ui, "Black", &percent(self.project.heavy), &mut self.project.heavy, 1.3..=2.8, gutenberg_core::weight::HEAVY.stem, 36.0); }
+        }); });
     }
 
     /// The narrow and the wide family, made again when something changed and the hand is off it.
@@ -311,7 +373,8 @@ impl App {
         let b = brand(ui);
         if let (Some(f), Some((_, [narrow, wide]))) = (&self.family, &self.others) {
             let head = 26.0;
-            let row = (inner.height() - head) / 8.0;
+            let stops = self.stops();
+            let row = ((inner.height() - head) / stops.len() as f32).min(120.0);
             let words = if self.words.chars().count() > 9 { self.words.chars().take(9).collect::<String>() } else { self.words.clone() };
             let gap = 18.0;
             let shares = [NARROW, 1.0, WIDE].map(|k| k as f32 / (NARROW + 1.0 + WIDE) as f32);
@@ -319,9 +382,9 @@ impl App {
             for ((f, name), share) in [(narrow, "Condensed"), (f, "Normal"), (wide, "Extended")].into_iter().zip(shares) {
                 let w = (inner.width() - gap * 2.0) * share;
                 ui.painter().text(pos2(x, inner.top() + 8.0), Align2::LEFT_CENTER, name, medium(12.0), b.quiet);
-                for (i, (_, n, _)) in WEIGHTS.iter().enumerate() {
+                for (i, n) in stops.iter().enumerate() {
                     let r = Rect::from_min_size(pos2(x, inner.top() + head + i as f32 * row), vec2(w, row));
-                    place(ui, &format!("{name} {n}"), r.shrink2(vec2(0.0, 3.0)), |ui| line(ui, f, &words, *n as f64, 0.0, if self.weight == *n as f64 { b.ink } else { b.ink.gamma_multiply(0.8) }));
+                    place(ui, &format!("{name} {n}"), r.shrink2(vec2(0.0, 3.0)), |ui| line(ui, f, &words, *n, 0.0, b.ink));
                 }
                 x += w + gap;
             }
@@ -331,14 +394,17 @@ impl App {
 
     // Export: the font as a sheet of type, and what to make of it.
 
-    pub fn export(&mut self, ui: &mut Ui, stage: Rect, side: Rect) {
+    pub fn export(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
         let b = brand(ui);
-        let Some(f) = &self.family else { return place(ui, "nothing", stage.shrink(20.0), |ui| big(ui, "No letters yet", "Open a drawing to start.")) };
+        let Some(f) = &self.family else { return self.nothing(ui, stage) };
         let count = f.glyphs.len();
         let inner = stage.shrink2(vec2(24.0, 20.0));
         let known = |s: &str| s.chars().filter(|c| f.glyphs.contains_key(c)).collect::<String>();
-        let mut rows = vec![(known(&self.project.name), 900.0, 1.6)];
-        if inner.height() > 260.0 { rows.extend([("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 200.0), ("abcdefghijklmnopqrstuvwxyz", 400.0), ("0123456789 ãçéõ &?!", 700.0)].map(|(s, w)| (known(s), w, 1.0))); }
+        let weights = f.weights.clone();
+        // A few of the weights there are, from one end to the other.
+        let some = |k: f64| weights[((weights.len() - 1) as f64 * k).round() as usize] as f64;
+        let mut rows = vec![(known(&self.project.name), some(1.0), 1.6)];
+        if inner.height() > 260.0 { rows.extend([("ABCDEFGHIJKLMNOPQRSTUVWXYZ", some(0.0)), ("abcdefghijklmnopqrstuvwxyz", some(0.33)), ("0123456789 ãçéõ &?!", some(0.7))].map(|(s, w)| (known(s), w, 1.0))); }
         let all: f32 = rows.iter().map(|r| r.2).sum();
         let mut y = inner.top();
         for (i, (words, w, share)) in rows.iter().enumerate() {
@@ -348,19 +414,19 @@ impl App {
         }
         let mut go = false;
         place(ui, "export", side, |ui| scroll(ui, "export", |ui| {
-            title(ui, &many(count, "character"), "Extra Light to Black, with your kerning.");
+            title(ui, &many(count, "character"), &match weights[..] { [one] => format!("In {}, with your kerning.", weight_name(one as f64)), _ => format!("In {} weights, {} to {}, with your kerning.", weights.len(), weight_name(weights[0] as f64), weight_name(weights[weights.len() - 1] as f64)) });
             field(ui, "Name", &mut self.project.name, "The font’s name");
             field(ui, "Designer", &mut self.project.designer, "Your name");
             ui.add_space(2.0);
-            choice(ui, &mut self.what, &[(What::One, "One, variable"), (What::All, "Eight fonts")]);
-            choice(ui, &mut self.widths, &[(false, "This width"), (true, "Three widths")]);
+            if weights.len() > 1 { choice(ui, &mut self.what, &[(What::One, "One, variable"), (What::All, &format!("{} fonts", weights.len()))]); }
+            if phone { weight_picker(ui, &mut self.project.weights); choice(ui, &mut self.project.widths, &[(false, "One width"), (true, "Three widths")]); }
             choice(ui, &mut self.format, &[(Format::Ttf, "TTF, for apps"), (Format::Woff2, "WOFF2, for sites")]);
             if self.is_sample() { note(ui, "The sample is Inter Regular, by The Inter Project Authors. What you export from it stays under its licence, the SIL Open Font License."); }
             ui.add_space(6.0);
             go = primary(ui, "Export", true).clicked();
         }));
         if go {
-            match self.files_out() { Ok(files) => platform::save(files, self.saved.0.clone(), ui.ctx().clone()), Err(e) => self.message = Some(e) }
+            match self.files_out() { Ok(files) => { self.seen[1] = true; platform::save(files, self.saved.0.clone(), ui.ctx().clone()) }, Err(e) => self.message = Some(e) }
         }
     }
 }

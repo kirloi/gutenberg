@@ -41,14 +41,31 @@ pub enum Tip { Square, Round, Point }
 /// A notch where two strokes meet. Its width is the same in every weight.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Traps { pub on: bool, pub width: f64, pub depth: f64, pub tip: Tip, /// Also where slanted strokes meet, as in v and M.
-    pub slanted: bool }
-impl Default for Traps { fn default() -> Self { Traps { on: false, width: 26.0, depth: 70.0, tip: Tip::Square, slanted: true } } }
+pub struct Traps {
+    pub on: bool,
+    pub width: f64,
+    pub depth: f64,
+    pub tip: Tip,
+    /// Also where slanted strokes meet, as in v and M.
+    pub slanted: bool,
+    /// How much of the curve beside it the notch takes on: at 0 it goes straight in, at 1 it bends as the curve would.
+    pub bend: f64,
+    /// Between the way it goes and its flat end, in degrees. 90 is square.
+    pub angle: f64,
+    /// The widest corner that gets one, in degrees of white.
+    pub open: f64,
+}
+impl Default for Traps { fn default() -> Self { Traps { on: false, width: 26.0, depth: 70.0, tip: Tip::Square, slanted: true, bend: 0.0, angle: 90.0, open: 68.0 } } }
 
 /// A letter that goes without.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Without { pub serifs: bool, pub traps: bool }
+
+/// Details that are one letter's own, instead of the ones every letter has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own { pub serifs: Option<Serifs>, pub traps: Option<Traps> }
 
 /// The three masters with their details on.
 pub fn dress(ch: char, plain: &[Outline; 3], m: &Metrics, bars: [f64; 3], serifs: &Serifs, traps: &Traps) -> [Outline; 3] {
@@ -69,7 +86,8 @@ pub fn dress(ch: char, plain: &[Outline; 3], m: &Metrics, bars: [f64; 3], serifs
 struct Place { at: usize, span: usize, what: What }
 #[derive(Clone, Copy, Debug)]
 enum What {
-    Trap,
+    /// `wide`: a corner with room in it, where the notch goes in halfway between the strokes even beside a stem.
+    Trap { wide: bool },
     /// `after`: the side of the stem follows the corner, rather than leading to it. `out` is where the serif points.
     Serif { after: bool, out: Vec2, share: f64 },
 }
@@ -85,8 +103,9 @@ fn plan(ch: char, o: &Outline, m: &Metrics, serifs: bool, traps: &Traps) -> Vec<
                 if all.iter().any(|p| p.at == i) { i += 1; continue; }
                 let short = n > 4 && c.seg(i).p0.distance(c.seg(i).p3) < m.stem * 0.22;
                 for span in if short { vec![2, 1] } else { vec![1] } {
-                    if crotch(c, i, span, m, traps.slanted) && !all.iter().any(|p| (0..span).any(|k| p.at == (i + k) % n)) {
-                        all.push(Place { at: i, span, what: What::Trap });
+                    let Some(turn) = crotch(c, i, span, m, traps) else { continue };
+                    if !all.iter().any(|p| (0..span).any(|k| p.at == (i + k) % n)) {
+                        all.push(Place { at: i, span, what: What::Trap { wide: turn < 105.0 } });
                         i += span - 1;
                         break;
                     }
@@ -101,22 +120,23 @@ fn plan(ch: char, o: &Outline, m: &Metrics, serifs: bool, traps: &Traps) -> Vec<
     }).collect()
 }
 
-/// Whether two strokes close in on each other here, with a narrow white between them.
-fn crotch(c: &Contour, i: usize, span: usize, m: &Metrics, slanted: bool) -> bool {
+/// How far the outline turns where two strokes close in on each other with little white between them.
+fn crotch(c: &Contour, i: usize, span: usize, m: &Metrics, t: &Traps) -> Option<f64> {
+    let slanted = t.slanted;
     let n = c.len();
     let (h, j) = ((i + n - 1) % n, (i + span - 1) % n);
     let (a, b) = (c.seg(h), c.seg(j));
-    if span == 2 && !(tangent(&a, true).cross(tangent(&c.seg(i), false)) < 0.1 && tangent(&c.seg(i), true).cross(tangent(&b, false)) < 0.1) { return false; }
+    if span == 2 && !(tangent(&a, true).cross(tangent(&c.seg(i), false)) < 0.1 && tangent(&c.seg(i), true).cross(tangent(&b, false)) < 0.1) { return None; }
     let (u, v) = (tangent(&a, true), tangent(&b, false));
     // Ink is on the left, so a turn to the right closes in on white.
-    if u.cross(v) > -0.05 && u.dot(v) > -0.98 { return false; }
+    if u.cross(v) > -0.05 && u.dot(v) > -0.98 { return None; }
     let turn = u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
-    if !(112.0..179.0).contains(&turn) { return false; }
+    if !(180.0 - t.open..179.0).contains(&turn) { return None; }
     let room = |s: &kurbo::CubicBez| s.p0.distance(s.p3) > m.stem * 0.5;
     let straight = c.is_line(h) && c.is_line(j);
     let upright = u.x.abs() < 0.1 || v.x.abs() < 0.1;
     // Inside a bowl there is no room for one.
-    (c.area() > 0.0 || straight) && room(&a) && room(&b) && (slanted || !(straight && !upright)) && (slanted || !straight)
+    ((c.area() > 0.0 || straight) && room(&a) && room(&b) && (slanted || !(straight && !upright)) && (slanted || !straight)).then_some(turn)
 }
 
 /// Whether a serif goes on this corner, by where it is and by what the letter is.
@@ -206,7 +226,7 @@ fn cut(c: &Contour, plan: &[Place], ink: &Ink, m: &Metrics, serifs: &Serifs, tra
         let (h, j) = ((p.at + n - 1) % n, (p.at + p.span - 1) % n);
         for k in 0..p.span { gone[(p.at + k) % n] = true; }
         let (t0, t1, mut nodes) = match p.what {
-            What::Trap => trap(c, h, j, p, ink, m, traps),
+            What::Trap { wide } => trap(c, h, j, p, wide, ink, m, traps),
             What::Serif { after, out, share } => serif(c, h, j, after, out, share, ink, m, serifs, ratio),
         };
         to[h] = t0;
@@ -232,23 +252,60 @@ fn cut(c: &Contour, plan: &[Place], ink: &Ink, m: &Metrics, serifs: &Serifs, tra
     Contour { nodes }
 }
 
-fn trap(c: &Contour, h: usize, j: usize, p: &Place, ink: &Ink, m: &Metrics, t: &Traps) -> (f64, f64, Vec<Node>) {
+/// The way a notch goes: straight in from `v`, or round on an arc.
+struct Way { v: Point, dir: Vec2, turn: f64 }
+
+impl Way {
+    fn dir(&self, s: f64) -> Vec2 { Vec2::from_angle(self.dir.atan2() + self.turn * s) }
+    /// `s` along the way in, and `off` to the left of it.
+    fn at(&self, s: f64, off: f64) -> Point {
+        let (d, l) = (self.dir, left(self.dir));
+        let q = if self.turn.abs() < 1e-7 { self.v + d * s } else { let a = self.turn * s; self.v + d * (a.sin() / self.turn) + l * ((1.0 - a.cos()) / self.turn) };
+        q + left(self.dir(s)) * off
+    }
+    /// The handles between two points of a side, leaving `from` along the way at `s` and reaching `to` along it at `t`.
+    fn side(&self, from: Point, s: f64, to: Point, t: f64) -> (Point, Point) {
+        let turn = (self.turn * (t - s)).abs();
+        let k = from.distance(to) * if turn < 1e-4 { 1.0 / 3.0 } else { 4.0 / 3.0 * (turn / 4.0).tan() / (2.0 * (turn / 2.0).sin()) };
+        let back = if t < s { -1.0 } else { 1.0 };
+        (from + self.dir(s) * (k * back), to - self.dir(t) * (k * back))
+    }
+}
+fn left(d: Vec2) -> Vec2 { Vec2::new(-d.y, d.x) }
+
+/// How sharply a side curves near one of its ends, to the left as a plus.
+fn curving(s: &kurbo::CubicBez, at_end: bool) -> f64 {
+    let half = if at_end { s.subsegment(0.5..1.0) } else { s.subsegment(0.0..0.5) };
+    let (u, v) = (tangent(&half, false), tangent(&half, true));
+    let long = (half.p0.distance(half.p3) + half.p0.distance(half.p1) + half.p1.distance(half.p2) + half.p2.distance(half.p3)) / 2.0;
+    u.cross(v).atan2(u.dot(v)) / long.max(1.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trap(c: &Contour, h: usize, j: usize, p: &Place, wide: bool, ink: &Ink, m: &Metrics, t: &Traps) -> (f64, f64, Vec<Node>) {
     let (a, b) = (c.seg(h), c.seg(j));
-    let v = if p.span == 1 { c.nodes[p.at].p } else { a.p3.midpoint(b.p0) };
+    let mut v = if p.span == 1 { c.nodes[p.at].p } else { a.p3.midpoint(b.p0) };
     // The way in halves the white, looked at a little away from the corner, where curves have opened.
     let look = |s: &kurbo::CubicBez, end: bool| { let q = s.eval(if end { 0.8 } else { 0.2 }) - if end { s.p3 } else { s.p0 }; q / q.hypot().max(1e-9) };
     let (u, w) = (look(&a, true), look(&b, false));
     let way = -(u + w);
-    let way = if way.hypot() < 0.2 { Vec2::new(-u.y, u.x) } else { way / way.hypot() };
+    let mut way = if way.hypot() < 0.2 { Vec2::new(-u.y, u.x) } else { way / way.hypot() };
     let half = t.width / 2.0;
     // Beside a stem the notch follows it, and takes only from the other stroke.
-    let stem = |s: &kurbo::CubicBez, k: usize, end: bool| { let d = tangent(s, end); c.is_line(k) && d.x.abs() < 0.12 && s.p0.distance(s.p3) > t.width };
+    let stem = |s: &kurbo::CubicBez, k: usize, end: bool| { let d = tangent(s, end); !wide && c.is_line(k) && d.x.abs() < 0.12 && s.p0.distance(s.p3) > t.width };
     let beside = match (stem(&a, h, true), stem(&b, j, false)) { (true, false) => Some(true), (false, true) => Some(false), _ => None };
+    // Following a curve, it is the curve it runs beside: the edge of an arch goes on into the stem.
+    let (round_a, round_b) = (!c.is_line(h), !c.is_line(j));
+    let bends = t.bend != 0.0 && (round_a || round_b);
+    let beside = if bends && round_a != round_b { Some(round_a) } else { beside };
+    // Where each side starts on its stroke, how far to the left of the way in it runs, and how much ink there is to go into.
+    let (t0, t1, p0, p1, o0, o1, room);
     if let Some(first) = beside {
-        let way = if first { tangent(&a, true) } else { -tangent(&b, false) };
-        let v = if first { a.p3 } else { b.p0 };
-        let aside = Vec2::new(way.y, -way.x);
-        let aside = if aside.dot(if first { b.eval(0.2) - v } else { a.eval(0.8) - v }) < 0.0 { -aside } else { aside };
+        way = if first { tangent(&a, true) } else { -tangent(&b, false) };
+        v = if first { a.p3 } else { b.p0 };
+        let aside = left(way);
+        let sign = if aside.dot(if first { b.eval(0.2) - v } else { a.eval(0.8) - v }) < 0.0 { -1.0 } else { 1.0 };
+        let aside = aside * sign;
         let s = if first { &b } else { &a };
         let at = |k: f64| if first { k } else { 1.0 - k };
         let far = |k: f64| (s.eval(at(k)) - v).dot(aside) >= t.width;
@@ -256,53 +313,75 @@ fn trap(c: &Contour, h: usize, j: usize, p: &Place, ink: &Ink, m: &Metrics, t: &
         let mut lo = (cut - 0.02).max(0.0);
         for _ in 0..14 { let mid = (lo + cut) / 2.0; if far(mid) { cut = mid } else { lo = mid } }
         let q = s.eval(at(cut));
-        let room = ink.ray(v + way + aside * half, way).unwrap_or(m.stem * 2.0);
-        let deep = t.depth.min(room * 0.6);
-        let wide = (q - v).dot(aside);
-        let (n0, n1) = (v + way * deep, v + way * deep + aside * wide);
-        let (f0, f1) = match t.tip { Tip::Point => (n0, n0 + aside * (wide * 0.2)), _ => (n0, n1) };
-        let mut nodes = vec![Node { p: v, out: None }, Node { p: f0, out: None }, Node { p: f1, out: None }];
-        if t.tip == Tip::Round {
-            let r = (wide / 2.0).min(deep * 0.7);
-            let (g0, g1) = (n0 - way * r, n1 - way * r);
-            let up = way * (r * 4.0 / 3.0);
-            nodes = vec![Node { p: v, out: None }, Node { p: g0, out: Some((g0 + up, g1 + up)) }, Node { p: g1, out: None }];
-        }
-        if first { return (1.0, cut, nodes); }
-        // The other way round.
-        let turned = if t.tip == Tip::Round { let r = nodes[1].out.unwrap(); vec![Node { p: q, out: None }, Node { p: nodes[2].p, out: Some((r.1, r.0)) }, Node { p: nodes[1].p, out: None }] }
-            else { vec![Node { p: q, out: None }, Node { p: nodes[2].p, out: None }, Node { p: nodes[1].p, out: None }] };
-        return (1.0 - cut, 0.0, turned);
-    }
-    let across = |q: Point| (q - v).cross(way).abs();
-    let find = |s: &kurbo::CubicBez, end: bool| {
-        let at = |k: f64| if end { 1.0 - k } else { k };
-        let mut last = 0.0;
-        for i in 1..=30 {
-            let k = i as f64 / 30.0 * 0.7;
-            if across(s.eval(at(k))) >= half {
-                let (mut lo, mut hi) = (last, k);
-                for _ in 0..14 { let mid = (lo + hi) / 2.0; if across(s.eval(at(mid))) >= half { hi = mid } else { lo = mid } }
-                return at(hi);
+        let off = (q - v).dot(aside) * sign;
+        // Bending, what stops it is looked for along the way.
+        room = if bends { t.depth * 2.0 } else { ink.ray(v + way + aside * half, way).unwrap_or(m.stem * 2.0) * 0.6 };
+        if first { (t0, t1, p0, p1, o0, o1) = (1.0, cut, v, q, 0.0, off); } else { (t0, t1, p0, p1, o0, o1) = (1.0 - cut, 0.0, q, v, off, 0.0); }
+    } else {
+        let across = |q: Point| (q - v).cross(way).abs();
+        let find = |s: &kurbo::CubicBez, end: bool| {
+            let at = |k: f64| if end { 1.0 - k } else { k };
+            let mut last = 0.0;
+            for i in 1..=30 {
+                let k = i as f64 / 30.0 * 0.7;
+                if across(s.eval(at(k))) >= half {
+                    let (mut lo, mut hi) = (last, k);
+                    for _ in 0..14 { let mid = (lo + hi) / 2.0; if across(s.eval(at(mid))) >= half { hi = mid } else { lo = mid } }
+                    return at(hi);
+                }
+                last = k;
             }
-            last = k;
+            at(0.7)
+        };
+        (t0, t1) = (find(&a, true), find(&b, false));
+        (p0, p1) = (a.eval(t0), b.eval(t1));
+        let off = |q: Point| (q - v).dot(left(way)).signum() * half;
+        (o0, o1) = (off(p0), off(p1));
+        // Never more than about half of the ink it goes into.
+        room = ink.ray(v + way, way).unwrap_or(m.stem * 2.0) * 0.5;
+    }
+    let mut deep = t.depth.min(room);
+
+    // Between two curves it takes the middle of them.
+    let curved = [(h, &a, true), (j, &b, false)].into_iter().filter(|(k, ..)| !c.is_line(*k)).map(|(_, s, end)| curving(s, end) * if end { 1.0 } else { -1.0 }).collect::<Vec<_>>();
+    let turn = if bends { (curved.iter().sum::<f64>() / curved.len() as f64 * t.bend).clamp(-0.5 / t.width, 0.5 / t.width).clamp(-1.2 / deep, 1.2 / deep) } else { 0.0 };
+    let line = Way { v, dir: way, turn };
+    let (inner, outer) = (o0.min(o1), o0.max(o1));
+    if bends {
+        // It stops before it would come out at the other side of the stroke.
+        for i in 5..=16 {
+            let s = deep * i as f64 / 16.0;
+            let out = left(line.dir(s));
+            let thin = |edge: f64, d: Vec2| ink.ray(line.at(s, edge), d).is_some_and(|r| r < m.stem * 0.22);
+            if thin(outer, out) || thin(inner, -out) || thin((inner + outer) / 2.0, line.dir(s)) { deep = deep * (i - 1) as f64 / 16.0; break; }
         }
-        at(0.7)
-    };
-    let (t0, t1) = (find(&a, true), find(&b, false));
-    // Never more than about half of the ink it goes into.
-    let room = ink.ray(v + way, way).unwrap_or(m.stem * 2.0);
-    let deep = t.depth.min(room * 0.5);
-    let (p0, p1) = (a.eval(t0), b.eval(t1));
-    let side = |q: Point, half: f64, deep: f64| { let s = (q - v).cross(way).signum(); v + way * deep + Vec2::new(way.y, -way.x) * (s * half) };
+    }
+    // A side is a line, unless it bends.
+    let join = |from: Point, s: f64, to: Point, t: f64| bends.then(|| line.side(from, s, to, t));
     let nodes = match t.tip {
-        Tip::Square => vec![Node { p: p0, out: None }, Node { p: side(p0, half, deep), out: None }, Node { p: side(p1, half, deep), out: None }],
-        Tip::Point => vec![Node { p: p0, out: None }, Node { p: side(p0, half * 0.16, deep), out: None }, Node { p: side(p1, half * 0.16, deep), out: None }],
         Tip::Round => {
-            let start = (deep - half).max(deep * 0.3);
-            let (q, r) = (side(p0, half, start), side(p1, half, start));
-            let up = way * ((deep - start) * 4.0 / 3.0);
-            vec![Node { p: p0, out: None }, Node { p: q, out: Some((q + up, r + up)) }, Node { p: r, out: None }]
+            let r = ((o0 - o1).abs() / 2.0).min(deep * 0.7);
+            let s = deep - r;
+            let (e0, e1) = (line.at(s, o0), line.at(s, o1));
+            let up = line.dir(s) * (r * 4.0 / 3.0);
+            vec![Node { p: p0, out: join(p0, 0.0, e0, s) }, Node { p: e0, out: Some((e0 + up, e1 + up)) }, Node { p: e1, out: join(e1, s, p1, 0.0) }]
+        }
+        Tip::Point => {
+            // Beside a stem the point stays on the stem's side.
+            let (n0, n1) = match beside { Some(true) => (0.0, o1 * 0.2), Some(false) => (o0 * 0.2, 0.0), None => (o0 * 0.16, o1 * 0.16) };
+            let (e0, e1) = (line.at(deep, n0), line.at(deep, n1));
+            vec![Node { p: p0, out: join(p0, 0.0, e0, deep) }, Node { p: e0, out: None }, Node { p: e1, out: join(e1, deep, p1, 0.0) }]
+        }
+        Tip::Square => {
+            // One side goes further in than the other when the end is cut at an angle; beside a stem, the stem's side.
+            let slope = 1.0 / t.angle.clamp(20.0, 160.0).to_radians().tan();
+            let more = (o0 - o1).abs() / 2.0 * slope * if beside == Some(false) { -1.0 } else { 1.0 };
+            // Where the ink is short the whole notch is, so that the angle stays what was asked for.
+            let deep = deep.min((room - more.abs()).max(room * 0.4));
+            let to = |s: f64| s.clamp(deep * 0.1, room.max(deep));
+            let (s0, s1) = (to(deep + more), to(deep - more));
+            let (e0, e1) = (line.at(s0, o0), line.at(s1, o1));
+            vec![Node { p: p0, out: join(p0, 0.0, e0, s0) }, Node { p: e0, out: None }, Node { p: e1, out: join(e1, s1, p1, 0.0) }]
         }
     };
     (t0, t1, nodes)
