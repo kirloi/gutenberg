@@ -16,7 +16,7 @@ mod here {
 
     pub fn open(inbox: Inbox, ctx: egui::Context) {
         std::thread::spawn(move || {
-            let Some(paths) = rfd::FileDialog::new().add_filter("Sketch, SVG, PDF or Gutenberg", &["sketch", "svg", "pdf", "gutenberg", "burin"]).pick_files() else { return };
+            let Some(paths) = rfd::FileDialog::new().add_filter("Drawings, photos and Gutenberg files", &["sketch", "svg", "pdf", "jpg", "jpeg", "png", "gutenberg", "burin"]).pick_files() else { return };
             for path in paths { let _ = inbox.send(read(&path)); }
             ctx.request_repaint();
         });

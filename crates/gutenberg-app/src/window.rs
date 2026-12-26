@@ -84,7 +84,7 @@ impl App {
         ui.painter().hline(ui.max_rect().x_range(), all.top(), line);
         self.message_bar(ui, &mut all);
 
-        let ruled = self.family.is_some() && self.stops().len() > 1 && !matches!(self.tab, Tab::Export) && !(self.tab == Tab::Family && self.project.widths) && self.loose.is_empty();
+        let ruled = self.photo.is_none() && self.family.is_some() && self.stops().len() > 1 && !matches!(self.tab, Tab::Export) && !(self.tab == Tab::Family && self.project.widths) && self.loose.is_empty();
         if phone {
             let foot = Rect::from_min_max(pos2(all.left(), all.bottom() - 54.0), all.max);
             all.max.y = foot.top();
@@ -101,7 +101,7 @@ impl App {
             self.stage(ui, stage, side, true);
             return self.windows_over(ui);
         }
-        let drawing = self.tab == Tab::Draw && self.loose.is_empty();
+        let drawing = self.tab == Tab::Draw && self.loose.is_empty() && self.photo.is_none();
         if drawing {
             let strip = Rect::from_min_size(all.min, vec2(all.width(), 40.0));
             self.tool_strip(ui, strip.shrink2(vec2(8.0, 4.0)), false);
@@ -156,7 +156,7 @@ impl App {
         p.text(pos2(mark.right() + 9.0, r.top() + 31.0), Align2::LEFT_CENTER, format!("{}{}", if n == 1 { crate::app::weight_name(self.project.weights[0] as f64) } else { format!("{n} weights") }, if self.project.widths { ", 3 widths" } else { "" }), text(12.0), b.quiet);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.over = Some(Over::Family); }
         ui.spacing_mut().item_spacing.y = 2.0;
-        if !self.loose.is_empty() { return; }
+        if !self.loose.is_empty() || self.photo.is_some() { return; }
         ui.add_space(8.0);
         match self.tab {
             Tab::Letters => {
@@ -222,6 +222,7 @@ impl App {
     fn stage(&mut self, ui: &mut Ui, stage: Rect, side: Rect, phone: bool) {
         if phone { let b = brand(ui); ui.painter().rect_filled(stage, 0.0, b.hero); }
         match self.tab {
+            _ if self.photo.is_some() => self.tracing(ui, stage, side, phone),
             _ if !self.loose.is_empty() => self.naming(ui, stage, side, phone),
             Tab::Letters => self.letters(ui, stage, side, phone),
             Tab::Draw => self.points(ui, stage, side, phone),

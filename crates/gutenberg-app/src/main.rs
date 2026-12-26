@@ -16,6 +16,7 @@ mod start;
 mod tabs;
 mod theme;
 mod tools;
+mod tracing;
 mod window;
 
 #[cfg(not(target_arch = "wasm32"))]

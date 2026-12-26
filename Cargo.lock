@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "gutenberg-app"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "eframe",
  "egui",
@@ -1508,13 +1508,15 @@ dependencies = [
 
 [[package]]
 name = "gutenberg-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "hayro-interpret",
+ "image",
  "kurbo",
  "linesweeper",
  "serde",
  "serde_json",
+ "tiny-skia",
  "ttf2woff2",
  "usvg",
  "write-fonts",
@@ -1696,6 +1698,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ pub mod font;
 pub mod kerning;
 pub mod names;
 pub mod outline;
+pub mod photo;
 pub mod proof;
 pub mod shape;
 pub mod share;

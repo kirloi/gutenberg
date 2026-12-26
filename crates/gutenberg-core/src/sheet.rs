@@ -124,7 +124,7 @@ fn finish(mut all: Drawings, loose: Vec<BezPath>, kind: &str) -> Result<Drawings
 }
 
 /// Shapes put together into letters (an i and its dot), then left to right in rows from the top.
-fn in_order(paths: Vec<BezPath>) -> Vec<BezPath> {
+pub fn in_order(paths: Vec<BezPath>) -> Vec<BezPath> {
     let boxes: Vec<Rect> = paths.iter().map(Shape::bounding_box).collect();
     // A plain rectangle with several others on it is a background.
     let is_back = |i: usize| {

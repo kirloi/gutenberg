@@ -47,6 +47,8 @@ pub struct App {
     pub show: Show,
     pub find: String,
     /// In the inspector: what goes for every letter, in place of what is in hand.
+    /// The photo that is being traced.
+    pub photo: Option<crate::tracing::Tracing>,
     pub styling: bool,
     pub checking: bool,
     pub checks: crate::checks::Checks,
@@ -125,7 +127,7 @@ impl App {
         sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
         let guide = Family::build(&sample).expect("the sample has letters");
         let mut app = App {
-            start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
+            start: None, over: None, guide, show: Show::All, find: String::new(), photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
@@ -177,7 +179,9 @@ impl App {
                 self.bring(d, &f);
             }),
             "gutenberg" | "burin" => Project::open(&String::from_utf8_lossy(&f.bytes)).map(|p| { self.project = p; self.fresh(); self.source_name = f.name.clone(); }),
-            _ => Err(format!("{} isn’t a Sketch, SVG, PDF or Gutenberg file.", f.name)),
+            "jpg" | "jpeg" | "png" => crate::tracing::Tracing::new(&f.name, &f.bytes).map(|t| self.photo = Some(t)),
+            "heic" | "heif" | "webp" | "tif" | "tiff" => Err(format!("{} can’t be read here. Save it as a JPG or a PNG and open that.", f.name)),
+            _ => Err(format!("{} isn’t a Sketch, SVG, PDF, JPG, PNG or Gutenberg file.", f.name)),
         };
         match result {
             Err(e) => self.message = Some(e),
@@ -187,7 +191,7 @@ impl App {
     }
 
     /// A drawing goes into the family just begun, with what was decided about it, or else into a new one.
-    fn make_room(&mut self, name: &str) {
+    pub fn make_room(&mut self, name: &str) {
         if !self.project.is_blank() { self.project = self.new_project(); }
         if matches!(self.project.name.as_str(), "" | "Untitled") { self.project.name = name.into(); }
     }
@@ -232,7 +236,7 @@ impl App {
         if hit(Key::E) { self.go(Tab::Export); }
     }
 
-    fn bring(&mut self, d: Drawings, f: &Picked) {
+    pub fn bring(&mut self, d: Drawings, f: &Picked) {
         let again = self.source_name == f.name;
         let lost = self.project.take(&d);
         self.notes = d.notes;

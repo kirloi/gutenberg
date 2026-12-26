@@ -81,7 +81,7 @@ pub fn fit(points: &[Point], near: f64) -> Option<Contour> {
 }
 
 /// Least squares, and in two where it is farthest off when that isn't near enough (Schneider, 1990).
-fn curves(p: &[Point], u: Vec2, v: Vec2, near: f64, deep: usize, out: &mut Vec<Node>) {
+pub(crate) fn curves(p: &[Point], u: Vec2, v: Vec2, near: f64, deep: usize, out: &mut Vec<Node>) {
     let (a, b) = (p[0], p[p.len() - 1]);
     let third = a.distance(b) / 3.0;
     if p.iter().all(|q| ((b - a).cross(*q - a) / (third * 3.0).max(1e-9)).abs() < near * 0.35) { out.push(Node::new(a, None)); return; }

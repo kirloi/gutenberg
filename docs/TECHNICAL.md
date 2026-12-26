@@ -72,6 +72,10 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
 
+## Photos
+
+`photo.rs` divides a picture by how bright the paper is around each place, so shade doesn’t count, and finds where ink and paper part best. The edge between them is followed to a part of a pixel. Each edge is then cut in its corners, straight sides are found by their middle, and a side that is nearly level or upright is made so. What is left are curves, with a point wherever they turn, fitted as the pencil’s are. All of it is measured with a letter 700 units tall, so it does the same for a large and a small photo. The test prints the sample, photographs it badly and compares: with letters of 300 pixels an edge is about one unit of 1000 off on the whole. What touches the side of the picture is left out, which takes care of the table under the paper.
+
 ## Checks
 
 `check.rs` compares letters with each other and not with a rule: a value is only wrong where more than half of its kind agree on another one, and it is close enough to have been meant the same. Joins, letters with many strokes and anything far off are left alone. Room is only looked at where it was set by hand. `mend_all` puts one thing right in each set of points, builds the family and looks again, until there is nothing left or it has tried everything once. What is left as it is, is kept in the project by its own words, so it comes back when its numbers change.

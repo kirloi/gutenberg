@@ -89,7 +89,7 @@ impl App {
         if have > 0 { ui.painter().rect_filled(Rect::from_min_size(track.min, vec2((track.width() * have as f32 / want.len() as f32).max(6.0), 6.0)), 3.0, b.red); }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if primary(ui, "Open a drawing…", true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
+            if primary(ui, "Open a drawing or photo…", true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
             if button(ui, "Family…", true).clicked() { self.over = Some(crate::settings::Over::Family); }
         });
         self.first_steps(ui);

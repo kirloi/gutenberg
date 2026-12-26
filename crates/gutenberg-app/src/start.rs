@@ -73,7 +73,7 @@ impl App {
             ui.add_space(20.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             if card(ui, Icon::New, "New family", "Three short questions, and you can start.", false) { s.step = 1; }
-            if card(ui, Icon::Folder, "Open", "A Gutenberg project, or a Sketch, SVG or PDF drawing.", false) { platform::open(self.files.0.clone(), ui.ctx().clone()); }
+            if card(ui, Icon::Folder, "Open", "A Gutenberg project, a Sketch, SVG or PDF drawing, or a photo of letters.", false) { platform::open(self.files.0.clone(), ui.ctx().clone()); }
             if card(ui, Icon::Letters, "Look around the sample", "A finished alphabet to try everything on.", false) { self.sample(); stay = false; }
             if !self.settings.recent.is_empty() {
                 ui.add_space(4.0);

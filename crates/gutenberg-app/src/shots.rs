@@ -736,6 +736,17 @@ fn pictures() {
         h.get_by_label("Fix everything").click();
         shot(&mut h, "check-none");
     };
+    let photo = || {
+        let bytes = std::fs::read(format!("{folder}/../photo1/300.jpg")).unwrap();
+        let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+        app(&mut h).files.0.send(Ok(crate::platform::Picked { name: "Notebook.jpg".into(), bytes: bytes.clone(), path: None })).unwrap();
+        shot(&mut h, "photo");
+        h.get_by_label("Name the letters").click();
+        shot(&mut h, "photo-names");
+        let mut h = open(quiet(), [390.0, 780.0], egui::Theme::Dark, true);
+        app(&mut h).files.0.send(Ok(crate::platform::Picked { name: "Notebook.jpg".into(), bytes, path: None })).unwrap();
+        shot(&mut h, "photo-phone");
+    };
     let shared = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         let p = app(&mut h).new_project();
@@ -855,6 +866,7 @@ fn pictures() {
         s.spawn(whole);
         s.spawn(versions);
         s.spawn(shared);
+        s.spawn(photo);
         s.spawn(checks);
         s.spawn(paper);
         s.spawn(details);
@@ -908,4 +920,41 @@ fn checks_find_fix_and_leave() {
     assert_eq!(app(&mut h).checks.finds.len(), 1);
     for _ in 0..4 { app(&mut h).undo(); h.run_steps(2); }
     assert!(app(&mut h).project == saved && app(&mut h).checks.finds.len() == some);
+}
+
+#[test]
+fn a_picture_of_letters_becomes_a_font() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+    app(&mut h).test.page = gutenberg_core::proof::Page::Letters;
+    app(&mut h).test.all = false;
+    let (_, png) = app(&mut h).sheets(false).unwrap().remove(0);
+    let send = |h: &mut Harness<'static, Option<App>>, name: &str, bytes: Vec<u8>| { app(h).files.0.send(Ok(crate::platform::Picked { name: name.into(), bytes, path: None })).unwrap(); h.run_steps(3); };
+    send(&mut h, "Notebook.png", png.clone());
+    let n = app(&mut h).photo.as_ref().unwrap().found.shapes.len();
+    assert!(n > 100, "{n}");
+    // More taken for dirt, and there is less.
+    app(&mut h).photo.as_mut().unwrap().how.specks = 0.3;
+    h.run_steps(3);
+    assert!(app(&mut h).photo.as_ref().unwrap().found.shapes.len() < n);
+    app(&mut h).photo.as_mut().unwrap().how.specks = 0.06;
+    h.run_steps(3);
+    h.get_by_label("Name the letters").click();
+    h.run_steps(3);
+    assert!(app(&mut h).photo.is_none() && app(&mut h).loose.len() > 90, "{}", app(&mut h).loose.len());
+    app(&mut h).loose.truncate(3);
+    app(&mut h).loose_names = "abc".into();
+    app(&mut h).name_loose();
+    h.run_steps(3);
+    assert!(app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&'c') && app(&mut h).project.name == "Notebook");
+    // All of a picture in one letter.
+    app(&mut h).letter = 'a';
+    send(&mut h, "One.png", png);
+    h.get_by_label("Put it all in a").click();
+    h.run_steps(3);
+    assert!(app(&mut h).project.layers[&'a'].len() == 1 && app(&mut h).tab == Tab::Draw);
+    // Something else says what to do about it.
+    send(&mut h, "Holiday.heic", vec![1, 2, 3]);
+    assert!(app(&mut h).message.as_ref().unwrap().contains("JPG"));
+    send(&mut h, "Broken.jpg", vec![1, 2, 3]);
+    assert!(app(&mut h).message.as_ref().unwrap().contains("can’t be read"));
 }
