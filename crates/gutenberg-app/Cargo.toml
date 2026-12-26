@@ -1,0 +1,26 @@
+[package]
+name = "gutenberg-app"
+description = "Gutenberg's window, for Windows, Linux and the web. Runs on a Mac too."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gutenberg"
+path = "src/main.rs"
+
+[dependencies]
+gutenberg-core = { path = "../gutenberg-core" }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow"] }
+egui = { version = "0.38", default-features = false }
+tiny-skia = "0.11"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland", "x11"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "HtmlCanvasElement", "Window"] }

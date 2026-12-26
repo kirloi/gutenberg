@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Gutenberg</title>
+<meta name="claude:search" content="Gutenberg, an early version of a font-making app. Draw only the Regular of a typeface, open the Sketch, SVG or PDF file, and it makes every weight from Extra Light to Black. Add serifs, ink traps, width and monospacing with sliders, make square block fonts from numbers, put layers on letters, edit points and curves, and kern by writing text. Laid out like Sketch, with pages and layers on the left, the letters in the middle and an inspector on the right, in white and light grey with one red. A font editor, kerning tool and weight generator.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F2F2F5,#161617);--ink:light-dark(#1D1D1F,#F5F5F7);--card:light-dark(#fff,#242426)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overscroll-behavior:none}
+#gutenberg{position:absolute;inset:0;width:100%;height:100%;display:block;outline:0;touch-action:none}
+#wait{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:24px}
+#wait b{font-size:34px;letter-spacing:-.02em;line-height:1.05}
+#bar{width:180px;height:4px;border-radius:2px;background:var(--card);overflow:hidden}#bar i{display:block;height:100%;width:0;background:#E0271D}
+</style></head><body>
+<canvas id="gutenberg"></canvas>
+<div id="wait"><b>Gutenberg</b><div id="bar"><i></i></div><span id="say">Opening</span></div>
+<input id="file" type="file" multiple hidden aria-label="Open a drawing">
+<script type="module">
+const $ = i => document.getElementById(i), wait = $('wait'), say = $('say'), bar = document.querySelector('#bar i');
+// What the app asks of the page: files in, files out.
+globalThis.gutenbergOpen = () => new Promise(done => {
+  const f = $('file'); f.value = '';
+  f.onchange = async () => done(await Promise.all([...f.files].map(async x => ({ name: x.name, bytes: new Uint8Array(await x.arrayBuffer()) }))));
+  f.oncancel = () => done([]);
+  f.click();
+});
+const claude = globalThis.claude;
+const downloads = claude?.use?.('downloads');
+globalThis.gutenbergSave = async (filename, bytes) => {
+  const data = new Blob([bytes], { type: 'application/octet-stream' });
+  if (claude) {
+    const d = await downloads;
+    if (!d) throw 'this page isn’t allowed to save files here.';
+    try { await d.save({ filename, data }); } catch (e) { throw (e?.message || String(e)); }
+    return;
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data), download: filename }); a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+try {
+  const { default: init } = await import('./gutenberg.js');
+  const r = await fetch('./gutenberg_bg.wasm'), all = SIZE_OF_WASM, parts = [];
+  if (!r.ok) throw Error(r.status);
+  let got = 0;
+  for (const reader = r.body.getReader();;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; bar.style.width = Math.min(100, got / all * 100) + '%'; }
+  await init({ module_or_path: await new Blob(parts).arrayBuffer() });
+  wait.remove();
+} catch (e) { console.error(e); say.textContent = 'It couldn’t open here. Try a newer browser. (' + (e?.message || e) + ')'; }
+</script></body></html>

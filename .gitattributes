@@ -1,0 +1,6 @@
+# Same line endings on every system: CRLF breaks web/build.sh, and a changed byte breaks the samples.
+* text=auto eol=lf
+*.pdf binary
+*.sketch binary
+*.otf binary
+*.png binary

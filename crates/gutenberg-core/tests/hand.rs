@@ -1,0 +1,168 @@
+//! What a person does by hand: kerning, moving points, and naming the shapes of a sheet.
+use gutenberg_core::{family, font, names, outline, sheet, sketch, Drawing, Family, Project, WEIGHTS};
+
+fn sample() -> Project {
+    let mut p = Project::default();
+    p.take(&sketch::read(include_bytes!("../../gutenberg-app/assets/sample.sketch")).unwrap());
+    p
+}
+
+#[test]
+fn accents_follow_their_letters_unless_told_otherwise() {
+    let mut p = sample();
+    p.kerning.set("Va", 2, -40.0);
+    p.kerning.set("Vã", 2, -10.0);
+    let f = Family::build(&p).unwrap();
+    assert_eq!([f.kern('V', 'a', 400.0), f.kern('V', 'á', 400.0), f.kern('V', 'ã', 400.0), f.kern('a', 'V', 400.0)], [-40.0, -40.0, -10.0, 0.0]);
+    // Zero is kept where it says something: that á isn't like a.
+    p.kerning.set("Vá", 2, 0.0);
+    assert_eq!(p.kerning.at('V', 'á', 400.0), 0.0);
+    p.kerning.set("Lo", 2, 0.0);
+    assert!(!p.kerning.regular.contains_key("Lo"));
+    assert_eq!(names::base('Ç'), 'C');
+}
+
+#[test]
+fn weights_follow_the_regular_until_set_by_hand() {
+    let mut k = gutenberg_core::Kerning { thin: 0.9, heavy: 1.2, ..Default::default() };
+    k.set("AV", 2, -100.0);
+    let all = |k: &gutenberg_core::Kerning| WEIGHTS.map(|w| k.at('A', 'V', w.1 as f64));
+    assert_eq!(all(&k), [-90.0, -94.0, -100.0, -104.0, -108.0, -113.0, -117.0, -120.0]);
+    k.set("AV", 5, -140.0);
+    assert_eq!(all(&k)[5], -140.0);
+    // A change to the Regular reaches the others and leaves that one alone.
+    k.set("AV", 2, -50.0);
+    assert_eq!(all(&k), [-45.0, -47.0, -50.0, -52.0, -54.0, -140.0, -58.0, -60.0]);
+    assert_eq!(k.at('A', 'V', 650.0), -97.0);
+    k.follow("AV", Some(5));
+    assert_eq!(all(&k)[5], -56.0);
+    k.progressive = false;
+    assert_eq!(all(&k), [-50.0; 8]);
+    // A pair can be kerned in one weight alone.
+    k.set("To", 7, -30.0);
+    assert_eq!([k.at('T', 'o', 400.0), k.at('T', 'o', 800.0), k.at('T', 'o', 900.0)], [0.0, 0.0, -30.0]);
+    k.follow("To", None);
+    assert!(!k.pairs().contains(&"To".to_string()));
+    // A pair that gets its own entry keeps what it had elsewhere.
+    k.set("Va", 2, -40.0);
+    k.set("Va", 7, -70.0);
+    k.set("Vã", 2, -20.0);
+    assert_eq!([k.at('V', 'ã', 400.0), k.at('V', 'ã', 900.0), k.at('V', 'a', 400.0)], [-20.0, -70.0, -40.0]);
+}
+
+#[test]
+fn kerning_is_in_the_font_only_when_there_is_any() {
+    let mut p = sample();
+    let write = |p: &Project| font::variable(&Family::build(p).unwrap(), &font::Info { name: "K", designer: "" }).unwrap();
+    let has = |b: &[u8], t: &[u8]| b.windows(4).any(|w| w == t);
+    assert!(!has(&write(&p), b"GPOS"));
+    p.kerning.set("AV", 2, -80.0);
+    assert!(has(&write(&p), b"GPOS") && has(&write(&p), b"GDEF"));
+    p.kerning.progressive = false;
+    assert!(!has(&write(&p), b"GDEF"));
+    p.kerning.set("AV", 2, 0.0);
+    assert!(!has(&write(&p), b"GPOS"));
+}
+
+#[test]
+fn kerning_from_older_files() {
+    let p = Project::open(r#"{"name":"Old","letters":{},"kerning":{"AV":-80.0}}"#).unwrap();
+    assert_eq!((p.kerning.at('A', 'V', 900.0), p.kerning.progressive), (-80.0, false));
+    let mut p = sample();
+    p.kerning.set("AV", 2, -80.0);
+    p.kerning.set("AV", 6, -99.0);
+    assert_eq!(Project::open(&p.save()).unwrap(), p);
+}
+
+#[test]
+fn moved_points_reach_every_weight_and_moved_ends_only_theirs() {
+    let mut p = sample();
+    let before = Family::build(&p).unwrap();
+    let wide = |f: &Family, w| outline::bounds(&f.glyphs[&'l'].at(w).outline).unwrap().width();
+    // The right side of l, 20 units out.
+    let mut o = before.glyphs[&'l'].masters[1].outline.clone();
+    let x1 = outline::bounds(&o).unwrap().x1;
+    for n in &mut o[0].nodes { if n.p.x > x1 - 1.0 { n.p.x += 20.0; } }
+    p.edits.insert('l', outline::path(&o).to_svg());
+    let after = Family::build(&p).unwrap();
+    assert!((wide(&after, 400.0) - wide(&before, 400.0) - 20.0).abs() < 0.01);
+    assert!(wide(&after, 900.0) > wide(&before, 900.0) + 20.0 && wide(&after, 200.0) > wide(&before, 200.0) + 5.0);
+
+    let raw = after.glyphs[&'l'].masters[2].outline.clone();
+    let mut to = raw.clone();
+    to[0].nodes[0].p.y += 30.0;
+    p.heavy_fixes.insert('l', family::fix_between(&raw, &to));
+    let fixed = Family::build(&p).unwrap();
+    assert_ne!(fixed.glyphs[&'l'].masters[2].outline, after.glyphs[&'l'].masters[2].outline);
+    assert_eq!(fixed.glyphs[&'l'].masters[1].outline, after.glyphs[&'l'].masters[1].outline);
+    assert_eq!(Project::open(&p.save()).unwrap(), p);
+
+    assert!(p.forget_points('l') && !p.forget_points('l'));
+    assert_eq!(Family::build(&p).unwrap().glyphs[&'l'].masters[2].outline, before.glyphs[&'l'].masters[2].outline);
+}
+
+#[test]
+fn a_quick_rebuild_gives_the_same_family() {
+    let old = sample();
+    let f = Family::build(&old).unwrap();
+    let mut p = old.clone();
+    p.edits.insert('a', p.edits.get(&'a').cloned().unwrap_or_else(|| outline::path(&f.glyphs[&'e'].masters[1].outline).to_svg()));
+    p.sides.insert('n', gutenberg_core::Side { left: 12.0, right: 0.0 });
+    p.heavy_trims.insert('g', gutenberg_core::Trim { stroke: 0.8, width: 1.0 });
+    let (quick, slow) = (Family::rebuild(&p, Some((&old, &f))).unwrap(), Family::build(&p).unwrap());
+    for (c, g) in &slow.glyphs { for k in 0..3 { assert_eq!(g.masters[k].outline, quick.glyphs[c].masters[k].outline, "{c}"); assert_eq!(g.masters[k].advance, quick.glyphs[c].masters[k].advance, "{c}"); } }
+}
+
+#[test]
+fn a_changed_drawing_wins_over_moved_points() {
+    let mut p = sample();
+    let path = p.letters[&'l'].path.clone();
+    p.edits.insert('l', path.clone());
+    let same = Drawing { ch: 'l', path: gutenberg_core::kurbo::BezPath::from_svg(&path).unwrap(), board: None };
+    assert!(!p.add(&same));
+    assert!(p.edits.contains_key(&'l'));
+    let other = Drawing { path: gutenberg_core::kurbo::Affine::scale(2.0) * same.path, ..same };
+    assert!(p.add(&other));
+    assert!(!p.edits.contains_key(&'l'));
+}
+
+#[test]
+fn old_projects_still_open() {
+    let p = Project::open(r#"{"name":"Old","letters":{},"thin":0.5,"heavy":2.0,"spacing":1.0}"#).unwrap();
+    assert!(p.kerning.is_empty() && p.kerning.progressive && p.edits.is_empty());
+}
+
+#[test]
+fn a_named_svg_needs_no_help() {
+    let d = sheet::read_svg(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect id="Background" width="100" height="100" fill="#fff"/>
+        <g id="A" transform="translate(10 10)"><rect width="10" height="30"/><rect x="5" width="20" height="10"/></g>
+        <path id="_x42_" d="M50 10h10v30h-10z"/><path id="period" d="M70 30h10v10h-10z"/></svg>"##).unwrap();
+    let mut c: Vec<char> = d.letters.iter().map(|l| l.ch).collect();
+    c.sort();
+    assert_eq!(c, ['.', 'A', 'B']);
+    // Two shapes that overlap count once.
+    let a: f64 = outline::tidy(&outline::from_path(&d.letters[0].path), 30.0).iter().map(|c| c.area()).sum();
+    assert!((a - 450.0).abs() < 0.1, "{a}");
+}
+
+#[test]
+fn holes_made_by_direction_and_solid_overlaps() {
+    // Two squares the same way round are one solid under the usual rule, and a frame when they turn against each other.
+    let area = |d: &str| {
+        let s = sheet::read_svg(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path id="o" d="{d}"/></svg>"#).as_bytes()).unwrap();
+        outline::tidy(&outline::from_path(&s.letters[0].path), 100.0).iter().map(|c| c.area()).sum::<f64>()
+    };
+    assert!((area("M0 0H100V100H0Z M20 20H80V80H20Z") - 10000.0).abs() < 1.0);
+    assert!((area("M0 0H100V100H0Z M20 20V80H80V20Z") - 6400.0).abs() < 1.0);
+}
+
+#[test]
+fn a_line_in_one_path_of_a_pdf_comes_apart_into_letters() {
+    // "Hamburg i!" as a design app writes it: a single filled path.
+    let d = sheet::read_pdf(include_bytes!("files/line.pdf").to_vec()).unwrap();
+    assert_eq!(d.loose.len(), 9);
+    let holes: Vec<usize> = d.loose.iter().map(|p| outline::from_path(p).len()).collect();
+    assert_eq!(holes, [1, 2, 1, 2, 1, 1, 2, 2, 2]);
+    assert!(sheet::read_pdf(b"%PDF-nothing".to_vec()).is_err());
+    assert!(sheet::read_svg(b"nothing").is_err());
+}
