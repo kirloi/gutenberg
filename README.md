@@ -41,7 +41,13 @@ Kerning suggestions, strokes that change thickness along the way, parts shared b
 
 ## Run it
 
-Take the one for your system from [Releases](https://github.com/kirloi/gutenberg/releases/latest): Windows, Linux, or a Mac with Apple silicon. The apps aren’t signed yet, so Windows and macOS warn you the first time.
+Take the one for your system from [Releases](https://github.com/kirloi/gutenberg/releases/latest):
+
+- **Windows:** the `.msi` installs it for you alone, without an administrator. The `.zip` runs without installing.
+- **Mac with Apple silicon:** open the `.dmg` and pull Gutenberg onto Applications.
+- **Linux:** the `.tar.gz`.
+
+The apps aren’t signed yet, so Windows and macOS stop you the first time. On Windows choose More info, then Run anyway. On a Mac open System Settings, Privacy & Security, and choose Open Anyway.
 
 To build it yourself you need [Rust](https://rustup.rs) 1.95 or later. On Windows, Linux or a Mac:
 

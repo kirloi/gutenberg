@@ -19,7 +19,8 @@ mod window;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Gutenberg").with_inner_size([1180.0, 760.0]).with_min_inner_size([380.0, 560.0]).with_app_id("io.github.kirloi.gutenberg"),
+        viewport: egui::ViewportBuilder::default().with_title("Gutenberg").with_inner_size([1180.0, 760.0]).with_min_inner_size([380.0, 560.0]).with_app_id("io.github.kirloi.gutenberg")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/icon.png")).expect("the icon is part of the app")),
         ..Default::default()
     };
     eframe::run_native("Gutenberg", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))

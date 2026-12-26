@@ -4,6 +4,7 @@
 |---|---|
 | `crates/gutenberg-core` | Reading drawings, weights, spacing, font files. No interface; tested |
 | `crates/gutenberg-app` | The window, for Windows, Linux, the web, and a Mac meanwhile |
+| `packaging` | The icon, and what makes the installers |
 | `web` | The page around the web version, and `build.sh` |
 | `tools/font-to-sketch.py` | Lays a font out as a .sketch file, to test with |
 
@@ -15,7 +16,7 @@ web/build.sh   # dist/web
 
 ## Releases
 
-Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems; `release.yml` then takes those same apps and makes the release, with what the tag says as its notes. Nothing is compiled a second time.
+Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems, and packs them with `packaging/pack.sh` (`.msi` and `.zip`, `.dmg`, `.tar.gz`), installing the `.msi` once to see that it goes on and off; `release.yml` then takes those same files and makes the release, with what the tag says as its notes. Nothing is compiled a second time. The icon is drawn by the test `the_icon`, from the sample's G.
 
 ## The window
 

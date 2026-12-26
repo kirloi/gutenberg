@@ -475,6 +475,60 @@ fn an_empty_family_has_every_page_too() {
     }
 }
 
+/// The app's own icon, and the pictures its installer shows, all from the sample's G.
+/// GUTENBERG_ICONS=packaging cargo test -p gutenberg-app the_icon -- --ignored
+#[test]
+#[ignore = "draws files, only when the icon changes"]
+fn the_icon() {
+    use gutenberg_core::kurbo::{Affine, RoundedRect, Shape};
+    use tiny_skia::{Color, FillRule, Paint, Pixmap, Transform};
+    let folder = std::env::var("GUTENBERG_ICONS").expect("GUTENBERG_ICONS says where to");
+    let mut h = open(quiet(), [800.0, 600.0], egui::Theme::Light, false);
+    let g = outline::path(&app(&mut h).guide.glyphs[&'G'].at(700.0).outline);
+    let fill = |to: &mut Pixmap, p: &BezPath, c: Color| {
+        let mut paint = Paint::default();
+        paint.set_color(c);
+        to.fill_path(&crate::draw::to_skia(p, 1.0).unwrap(), &paint, FillRule::Winding, Transform::identity(), None);
+    };
+    let red = crate::theme::LIGHT.solid_red;
+    let red = Color::from_rgba8(red.r(), red.g(), red.b(), 255);
+    // A tile in its place, and the letter in the middle of it.
+    let tile = |to: &mut Pixmap, x: f64, y: f64, side: f64| {
+        fill(to, &RoundedRect::new(x, y, x + side, y + side, side * 0.225).to_path(0.01), red);
+        let b = g.bounding_box();
+        let k = side * 0.62 / b.height();
+        fill(to, &(Affine::translate((x + side / 2.0, y + side / 2.0)) * Affine::new([k, 0.0, 0.0, -k, 0.0, 0.0]) * Affine::translate(-b.center().to_vec2()) * g.clone()), Color::WHITE);
+    };
+    let png = |size: u32, margin: f64| { let mut p = Pixmap::new(size, size).unwrap(); let m = size as f64 * margin; tile(&mut p, m, m, size as f64 - m * 2.0); p.encode_png().unwrap() };
+    std::fs::write(format!("{folder}/icon.png"), png(256, 0.0)).unwrap();
+    // On a Mac icons stand in from the edge, all by as much.
+    std::fs::write(format!("{folder}/icon-mac.png"), png(1024, 100.0 / 1024.0)).unwrap();
+    let all: Vec<(u32, Vec<u8>)> = [16, 20, 24, 32, 40, 48, 64, 128, 256].map(|s| (s, png(s, 0.0))).into();
+    let mut ico = vec![0, 0, 1, 0, all.len() as u8, 0];
+    let mut at = 6 + 16 * all.len() as u32;
+    for (s, p) in &all {
+        ico.extend([*s as u8, *s as u8, 0, 0, 1, 0, 32, 0]);
+        ico.extend((p.len() as u32).to_le_bytes());
+        ico.extend(at.to_le_bytes());
+        at += p.len() as u32;
+    }
+    for (_, p) in all { ico.extend(p); }
+    std::fs::write(format!("{folder}/icon.ico"), ico).unwrap();
+    // The installer's pages have words over the right of one picture and the left of the other.
+    for (name, w, high, x, y, side) in [("banner", 493u32, 58u32, 441.0, 10.0, 38.0), ("dialog", 493, 312, 42.0, 116.0, 80.0)] {
+        let mut p = Pixmap::new(w, high).unwrap();
+        p.fill(Color::WHITE);
+        tile(&mut p, x, y, side);
+        let row = (w * 3).div_ceil(4) * 4;
+        let mut out = b"BM".to_vec();
+        for v in [54 + row * high, 0, 54, 40, w, high] { out.extend(v.to_le_bytes()); }
+        out.extend([1, 0, 24, 0]);
+        out.extend([0; 24]);
+        for line in p.data().chunks((w * 4) as usize).rev() { let from = out.len(); for q in line.chunks(4) { out.extend([q[2], q[1], q[0]]); } out.resize(from + row as usize, 0); }
+        std::fs::write(format!("{folder}/{name}.bmp"), out).unwrap();
+    }
+}
+
 /// How long a frame takes while something is pulled. Only says so; how fast is fast enough depends on the computer.
 #[test]
 #[ignore = "measures, and says how long"]

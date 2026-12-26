@@ -12,10 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, file: gutenberg.exe }
-          - { os: ubuntu-latest, file: gutenberg }
-          - { os: macos-latest, file: gutenberg }
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +29,26 @@ jobs:
           restore-keys: ${{ runner.os }}-
       - run: cargo test --release --locked
       - run: cargo build --release --locked
+      - run: bash packaging/pack.sh out
+        shell: bash
+      # Installed here as a person would, and gone again.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem out/*.msi).FullName
+          $app = "$env:LOCALAPPDATA\Programs\Gutenberg\gutenberg.exe"
+          $in = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'install.txt' -Wait -PassThru
+          if ($in.ExitCode -ne 0 -or -not (Test-Path $app)) { Get-Content install.txt -Tail 60; throw "It wasn't installed: $($in.ExitCode)" }
+          $gone = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
+          if ($gone.ExitCode -ne 0 -or (Test-Path $app)) { throw "It wasn't taken away: $($gone.ExitCode)" }
+      - if: runner.os == 'macOS'
+        run: |
+          hdiutil attach out/*.dmg -mountpoint "$RUNNER_TEMP/disk"
+          codesign --verify --strict "$RUNNER_TEMP/disk/Gutenberg.app"
+          test -L "$RUNNER_TEMP/disk/Applications"
+          hdiutil detach "$RUNNER_TEMP/disk"
       - uses: actions/upload-artifact@v4
         with:
           name: gutenberg-${{ matrix.os }}
-          path: target/release/${{ matrix.file }}
+          path: out/*
+          if-no-files-found: error

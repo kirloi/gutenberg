@@ -37,7 +37,7 @@ pub fn fill(painter: &Painter, area: Rect, path: &BezPath, colour: Color32) {
     painter.image(entry.0.id(), area, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), colour);
 }
 
-fn mask(path: &BezPath, scale: f32, w: u32, h: u32) -> Option<ColorImage> {
+pub fn to_skia(path: &BezPath, scale: f32) -> Option<tiny_skia::Path> {
     let mut b = tiny_skia::PathBuilder::new();
     let f = |v: f64| v as f32 * scale;
     for e in path.elements() {
@@ -49,8 +49,12 @@ fn mask(path: &BezPath, scale: f32, w: u32, h: u32) -> Option<ColorImage> {
             PathEl::ClosePath => b.close(),
         }
     }
+    b.finish()
+}
+
+fn mask(path: &BezPath, scale: f32, w: u32, h: u32) -> Option<ColorImage> {
     let mut m = tiny_skia::Mask::new(w, h)?;
-    m.fill_path(&b.finish()?, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::identity());
+    m.fill_path(&to_skia(path, scale)?, tiny_skia::FillRule::Winding, true, tiny_skia::Transform::identity());
     let pixels = m.data().iter().map(|&a| Color32::from_rgba_premultiplied(a, a, a, a)).collect();
     Some(ColorImage::new([w as usize, h as usize], pixels))
 }

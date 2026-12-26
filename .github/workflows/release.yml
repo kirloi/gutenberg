@@ -30,8 +30,7 @@ jobs:
           if [ -z "$tag" ] || [ -z "$built" ]; then echo "Nothing to release yet: tag '$tag', build '$built'."; exit 0; fi
           if gh release view "$tag" > /dev/null 2>&1; then echo "$tag is released already."; exit 0; fi
           gh run download "$built" --dir apps
-          bash .github/pack.sh "${tag#v}" apps out
           # The tag says what is new. Fetched as a commit it would only have the commit's words.
           git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
           git tag -l --format='%(contents:body)' "$tag" > notes.md
-          gh release create "$tag" out/* --verify-tag --latest --title "Gutenberg ${tag#v}" --notes-file notes.md
+          gh release create "$tag" apps/*/* --verify-tag --latest --title "Gutenberg ${tag#v}" --notes-file notes.md
