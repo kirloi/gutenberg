@@ -1,4 +1,7 @@
 //! What a person does by hand: kerning, moving points, and naming the shapes of a sheet.
+use gutenberg_core::kurbo::Vec2;
+use gutenberg_core::outline::Outline;
+use gutenberg_core::family::Side;
 use gutenberg_core::{family, font, names, outline, sheet, sketch, Drawing, Family, Project, WEIGHTS};
 
 fn sample() -> Project {
@@ -286,4 +289,48 @@ fn shapes_that_only_touch_are_both_there() {
     println!("both {:?}", outline::path(&both).to_svg());
     let area: f64 = both.iter().map(|c| c.area()).sum();
     assert!((area - one(&stem) - one(&arch)).abs() < 5.0, "{area}");
+}
+
+#[test]
+fn mistakes_are_found_and_put_right() {
+    use gutenberg_core::check::{look, mend_all, Kind};
+    let mut p = sample();
+    let f = Family::build(&p).unwrap();
+    assert!(look(&p, &f).len() < 10, "{:?}", look(&p, &f));
+    let n = mend_all(&mut p, &f, |_| true);
+    assert!(n > 0);
+    let f = Family::build(&p).unwrap();
+    assert!(look(&p, &f).is_empty(), "{:?}", look(&p, &f));
+    let good = p.clone();
+    let looks = |p: &Project| look(p, &Family::build(p).unwrap());
+    // One mistake of each kind, found where it was made, and gone once put right.
+    let drawn = |c: char| good.drawing(c).unwrap_or_else(|| f.drawn[&c].clone());
+    let near = |o: &Outline, x: Option<f64>, y: Option<f64>| -> Vec<(usize, usize)> { o.iter().enumerate().flat_map(|(c, k)| k.nodes.iter().enumerate().filter(|(_, n)| x.is_none_or(|x| (n.p.x - x).abs() < 1.0) && y.is_none_or(|y| (n.p.y - y).abs() < 1.0)).map(move |(i, _)| (c, i)).collect::<Vec<_>>()).collect() };
+    let cases: Vec<(Kind, char, Box<dyn Fn(&mut Project)>)> = vec![
+        (Kind::Strokes, 'h', Box::new(|p| { let mut o = drawn('h'); let x = outline::bounds(&o).unwrap().x0; for (c, i) in near(&o, Some(x), None) { o[c].nodes[i].p.x -= 4.0; } p.draw('h', &o); })),
+        (Kind::Lines, 'H', Box::new(|p| { let mut o = drawn('H'); for (c, i) in near(&o, None, Some(0.0)) { o[c].nodes[i].p.y = 3.0; } p.draw('H', &o); })),
+        (Kind::Curves, 'o', Box::new(|p| { let mut o = drawn('o'); o[0].nodes[0].out.as_mut().unwrap().0 += Vec2::new(6.0, 6.0); p.draw('o', &o); })),
+        (Kind::Points, 'E', Box::new(|p| { let mut o = drawn('E'); let mut n = o[0].nodes[0]; n.p.x += 0.5; o[0].nodes.insert(1, n); p.draw('E', &o); })),
+        (Kind::Room, 'n', Box::new(|p| { p.sides.insert('n', Side { left: 12.0, right: 0.0 }); })),
+        (Kind::Touching, 'r', Box::new(|p| { p.kerning.set("rn", 2, -200.0); })),
+    ];
+    for (kind, c, wrong) in &cases {
+        let mut p = good.clone();
+        wrong(&mut p);
+        let found = looks(&p);
+        let k = found.iter().find(|k| k.kind == *kind && k.letter == *c).unwrap_or_else(|| panic!("{kind:?} in {c}: {found:?}")).clone();
+        assert!(found.iter().all(|k| k.letter == *c), "{kind:?}: {found:?}");
+        let mut left = p.clone();
+        left.leave.insert(k.key());
+        assert!(!looks(&left).iter().any(|f| f.key() == k.key()));
+        let f = Family::build(&p).unwrap();
+        mend_all(&mut p, &f, |o| o.is_like(&k));
+        let after = looks(&p);
+        assert!(!after.iter().any(|f| f.kind == *kind), "{kind:?} in {c}: {after:?}");
+        let mut p = good.clone();
+        wrong(&mut p);
+        let f = Family::build(&p).unwrap();
+        mend_all(&mut p, &f, |_| true);
+        assert!(looks(&p).is_empty(), "{kind:?}: {:?}", looks(&p));
+    }
 }

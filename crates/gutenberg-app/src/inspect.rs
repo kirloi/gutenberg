@@ -167,6 +167,7 @@ impl App {
 
     fn this_letter(&mut self, ui: &mut Ui, here: &Here, editor: &mut Option<Editor>, said: &mut Said) {
         let c = self.letter;
+        self.check_letter(ui);
         if here.phone && fold(ui, "Layers", "Layers", None) { let was = self.chosen.clone(); let old = self.project.layers.get(&c).cloned(); self.layer_actions(ui); said.deed |= was != self.chosen || old.as_ref() != self.project.layers.get(&c); self.layer_list(ui); }
         if here.built {
             let base = names::base(c);

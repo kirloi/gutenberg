@@ -291,6 +291,8 @@ impl App {
                 // On the page beside them where there is no inspector in reach.
                 else if end == 1 && e.any_picked() && (phone || !side.is_positive()) { changed |= point_bar(ui, stage, &mut e); }
             }
+            // Round what the checks found, where it was gone to see.
+            if end == 1 && !alone { for k in self.checks.finds.iter().filter(|k| k.letter == c && k.key() == self.checks.looked) { for p in &k.at { ui.painter().with_clip_rect(stage).circle_stroke(e.shown(*p, stage), 13.0, egui::Stroke::new(2.0, b.red)); } } }
             self.editor = Some(e);
         } else if let Some(g) = &g {
             // Between the drawn weights, and for letters made of others, there is only something to look at.

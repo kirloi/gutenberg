@@ -72,6 +72,10 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
 
+## Checks
+
+`check.rs` compares letters with each other and not with a rule: a value is only wrong where more than half of its kind agree on another one, and it is close enough to have been meant the same. Joins, letters with many strokes and anything far off are left alone. Room is only looked at where it was set by hand. `mend_all` puts one thing right in each set of points, builds the family and looks again, until there is nothing left or it has tried everything once. What is left as it is, is kept in the project by its own words, so it comes back when its numbers change.
+
 ## The Test page
 
 `proof.rs` lays a page out as rows of letters with a place each, in points on A4. The window draws those rows, and `proof::pdf` writes the same ones, each letter once as a form that is used wherever it stands. The letters are shapes there and not text, so nothing has to be installed or embedded, and nothing can be selected. Labels are set in the sample.

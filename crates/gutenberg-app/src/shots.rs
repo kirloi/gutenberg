@@ -725,6 +725,17 @@ fn pictures() {
         app(&mut h).go(Tab::Test);
         shot(&mut h, "test-phone");
     };
+    let checks = || {
+        let mut h = wrong(900.0);
+        shot(&mut h, "check");
+        h.get_by_label_contains("h: A stem").click();
+        shot(&mut h, "check-letter");
+        app(&mut h).project = app(&mut h).built.clone();
+        app(&mut h).go(Tab::Letters);
+        h.run_steps(3);
+        h.get_by_label("Fix everything").click();
+        shot(&mut h, "check-none");
+    };
     let shared = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         let p = app(&mut h).new_project();
@@ -844,6 +855,7 @@ fn pictures() {
         s.spawn(whole);
         s.spawn(versions);
         s.spawn(shared);
+        s.spawn(checks);
         s.spawn(paper);
         s.spawn(details);
         s.spawn(scratch);
@@ -855,4 +867,45 @@ fn pictures() {
         s.spawn(working);
         s.spawn(readme);
     });
+}
+
+/// The sample with a few things wrong in it, seen by the checks.
+fn wrong(tall: f32) -> Harness<'static, Option<App>> {
+    let mut h = open(quiet(), [1280.0, tall], egui::Theme::Light, true);
+    let a = app(&mut h);
+    let f = a.family.as_ref().unwrap();
+    let mut thick = f.drawn[&'h'].clone();
+    let left = gutenberg_core::outline::bounds(&thick).unwrap().x0;
+    for n in thick.iter_mut().flat_map(|c| &mut c.nodes) { if (n.p.x - left).abs() < 1.0 { n.p.x -= 5.0; } }
+    let mut kink = f.drawn[&'o'].clone();
+    kink[0].nodes[0].out.as_mut().unwrap().0 += gutenberg_core::kurbo::Vec2::new(6.0, 6.0);
+    a.project.draw('h', &thick);
+    a.project.draw('o', &kink);
+    a.project.sides.insert('n', gutenberg_core::family::Side { left: 14.0, right: 0.0 });
+    a.project.kerning.set("rn", 2, -200.0);
+    a.checking = true;
+    h.run_steps(4);
+    h
+}
+
+#[test]
+fn checks_find_fix_and_leave() {
+    let mut h = wrong(1800.0);
+    let some = app(&mut h).checks.finds.len();
+    assert!(some >= 4, "{some}");
+    let saved = app(&mut h).project.clone();
+    h.get_by_label("Fix h").click();
+    h.run_steps(4);
+    assert!(!app(&mut h).checks.finds.iter().any(|k| k.letter == 'h'));
+    h.get_by_label("Leave o as it is").click();
+    h.run_steps(4);
+    assert!(app(&mut h).project.leave.len() == 1 && !app(&mut h).checks.finds.iter().any(|k| k.letter == 'o'));
+    h.get_by_label("Fix everything").click();
+    h.run_steps(4);
+    assert!(app(&mut h).checks.finds.is_empty());
+    h.get_by_label("Look at them again").click();
+    h.run_steps(4);
+    assert_eq!(app(&mut h).checks.finds.len(), 1);
+    for _ in 0..4 { app(&mut h).undo(); h.run_steps(2); }
+    assert!(app(&mut h).project == saved && app(&mut h).checks.finds.len() == some);
 }

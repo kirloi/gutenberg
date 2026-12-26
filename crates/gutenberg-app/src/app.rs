@@ -48,6 +48,10 @@ pub struct App {
     pub find: String,
     /// In the inspector: what goes for every letter, in place of what is in hand.
     pub styling: bool,
+    pub checking: bool,
+    pub checks: crate::checks::Checks,
+    /// Goes up with every change to the family.
+    pub round: u64,
     /// Whether the Family page was looked at, and a font made.
     pub seen: [bool; 2],
     pub project: Project,
@@ -121,7 +125,7 @@ impl App {
         sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
         let guide = Family::build(&sample).expect("the sample has letters");
         let mut app = App {
-            start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
+            start: None, over: None, guide, show: Show::All, find: String::new(), styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
@@ -145,7 +149,7 @@ impl App {
     }
 
     /// Nothing of the family before stays in hand.
-    pub fn fresh(&mut self) { self.editor = None; self.chosen.clear(); self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
+    pub fn fresh(&mut self) { self.editor = None; self.chosen.clear(); self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.checking = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
 
     pub fn is_sample(&self) -> bool { self.source_name == "sample.sketch" }
 
@@ -275,6 +279,7 @@ impl App {
         });
         if undo { self.undo(); }
         if redo { self.redo(); }
+        self.check(ctx);
         self.project.follow(&self.built);
         // One step per gesture, not one per pixel of a drag.
         if self.project != self.settled && !ctx.input(|i| i.pointer.any_down()) {
@@ -284,10 +289,12 @@ impl App {
         }
         if let (Some(f), true) = (&mut self.family, self.project.kerning != self.built.kerning) {
             // Kerning moves letters and changes none of them.
+            self.round += 1;
             f.kerning = self.project.kerning.clone();
             self.built.kerning = f.kerning.clone();
         }
         if self.family.is_none() || self.project != self.built {
+            self.round += 1;
             self.family = Family::rebuild(&self.project, self.family.as_ref().map(|f| (&self.built, f)));
             self.built = self.project.clone();
             if let Some(f) = &self.family {

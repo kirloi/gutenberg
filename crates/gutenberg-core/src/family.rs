@@ -71,6 +71,9 @@ pub struct Project {
     pub serifs: Serifs,
     pub traps: Traps,
     pub edges: Edges,
+    /// What the checks found and was meant to be so.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub leave: BTreeSet<String>,
     /// Letters that leave a detail out.
     pub without: BTreeMap<char, Without>,
     /// Letters with a detail of their own.
@@ -175,7 +178,7 @@ impl Default for Project {
     fn default() -> Self {
         Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
-            thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
+            leave: BTreeSet::new(), thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
             layers: BTreeMap::new(), parts: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(), effects: Effects::default(), seen: Kind::Plain, made: [Kind::Plain].into(),
