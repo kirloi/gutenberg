@@ -680,6 +680,16 @@ fn pictures() {
             shot(&mut h, &format!("trap-{name}"));
         }
     };
+    let whole = || {
+        for (name, edges) in gutenberg_core::details::EDGES.map(|(n, e)| (n, gutenberg_core::Edges { on: true, ..e })) {
+            let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+            app(&mut h).project.edges = edges;
+            app(&mut h).styling = true;
+            app(&mut h).go(Tab::Family);
+            shot(&mut h, &format!("edges-{name}"));
+            if name == "Pill" { app(&mut h).go(Tab::Letters); shot(&mut h, "edges-letters"); }
+        }
+    };
     let scratch = || {
         let mut h = open(quiet(), [988.0, 1000.0], egui::Theme::Dark, true);
         let p = app(&mut h).new_project();
@@ -687,7 +697,7 @@ fn pictures() {
         app(&mut h).letter = 'A';
         app(&mut h).add_layer(path("Path", "M15 0 L265 700 L365 700 L630 0 L520 0 L440 194 L190 196 L110 0 Z"));
         let t = Traps { on: true, open: 120.0, ..Traps::default() };
-        app(&mut h).project.own.insert('A', gutenberg_core::Own { traps: Some(t), serifs: None });
+        app(&mut h).project.own.insert('A', gutenberg_core::Own { traps: Some(t), ..Default::default() });
         app(&mut h).take_tool(Tool::Oval);
         shot(&mut h, "scratch");
         app(&mut h).letter = 'i';
@@ -765,6 +775,7 @@ fn pictures() {
     std::thread::scope(|s| {
         s.spawn(layered);
         s.spawn(vectors);
+        s.spawn(whole);
         s.spawn(details);
         s.spawn(scratch);
         s.spawn(|| start("light", [1280.0, 800.0], egui::Theme::Light));

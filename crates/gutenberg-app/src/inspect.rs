@@ -8,10 +8,10 @@ use crate::layers::{icon_of, Deed};
 use crate::parts::*;
 use egui::{Rect, Ui};
 use gutenberg_core::blocks::Corner;
-use gutenberg_core::details::{dress, SERIFS};
+use gutenberg_core::details::{dress, edge, EDGES, SERIFS};
 use gutenberg_core::kurbo::{BezPath, Rect as KRect, Shape as _};
 use gutenberg_core::outline::{self, Bend, Outline};
-use gutenberg_core::{family, names, Blocks, Cap, Layer, Line, Metrics, Mode, Serifs, Side, Tip, Traps, Trim};
+use gutenberg_core::{family, names, Blocks, Cap, Edges, Layer, Line, Metrics, Mode, Serifs, Side, Tip, Traps, Trim};
 use crate::window::place;
 
 /// What the page knows about the letter on it.
@@ -40,6 +40,34 @@ fn serif_pictures() -> &'static [BezPath] {
         let plain = [stem.clone(), stem.clone(), stem];
         SERIFS.iter().map(|(_, k)| outline::path(&dress('l', &plain, &Metrics::default(), [80.0; 3], &Serifs { on: true, ..*k }, &Traps::default())[1])).collect()
     })
+}
+
+/// The end of a stem with each kind of corner.
+fn edge_pictures() -> &'static [BezPath] {
+    static ALL: std::sync::OnceLock<Vec<BezPath>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let stem = outline::from_path(&KRect::new(-25.0, -400.0, 115.0, 160.0).to_path(0.1));
+        // Larger than life, or nobody would see it.
+        EDGES.iter().map(|(_, k)| outline::path(&edge([stem.clone(), stem.clone(), stem.clone()], 140.0, [80.0; 3], &Edges { on: true, size: k.size * 2.0, ..*k })[1])).collect()
+    })
+}
+
+const BENDS: [(Bend, Icon, &str, &str); 4] = [(Bend::Round, Icon::BendRound, "Round", "From one side into the other"), (Bend::Straight, Icon::BendStraight, "Bevel", "Straight across"), (Bend::Scoop, Icon::BendScoop, "Scoop", "A round that goes in"), (Bend::Notch, Icon::BendNotch, "Notch", "A square step in")];
+
+fn edge_controls(ui: &mut Ui, e: &mut Edges) {
+    for (row, pictures) in EDGES.chunks(3).zip(edge_pictures().chunks(3)) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let w = (ui.available_width() - 12.0) / 3.0;
+            for ((name, k), path) in row.iter().zip(pictures) {
+                let k = Edges { on: true, ..*k };
+                if picture_tile(ui, path, name, *e == k, w).clicked() { *e = k; }
+            }
+        });
+    }
+    fader(ui, "Size", &whole(e.size), &mut e.size, 0.0..=200.0, 26.0, H).on_hover_text("Two on one stroke share it: pulled all the way, strokes end in half a circle.");
+    fader(ui, "In the joins", &whole(e.inside), &mut e.inside, 0.0..=120.0, 0.0, H).on_hover_text("Where two strokes meet and the white has the corner.");
+    fader(ui, "Follows weight", &percent(e.grows), &mut e.grows, 0.0..=1.0, 0.5, H);
 }
 
 fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
@@ -151,7 +179,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let w = (ui.available_width() - 12.0) / 4.0;
-                    for (bend, icon, name, what) in [(Bend::Round, Icon::BendRound, "Round", "From one side into the other"), (Bend::Straight, Icon::BendStraight, "Bevel", "Straight across"), (Bend::Scoop, Icon::BendScoop, "Scoop", "A round that goes in"), (Bend::Notch, Icon::BendNotch, "Notch", "A square step in")] { hit(icon_tile(ui, icon, name, soft > 0.0 && e.bend() == bend, w).on_hover_text(what), Do::Bend(bend)); }
+                    for (bend, icon, name, what) in BENDS { hit(icon_tile(ui, icon, name, soft > 0.0 && e.bend() == bend, w).on_hover_text(what), Do::Bend(bend)); }
                 });
             }
             if fold(ui, "Place", "Place", None) {
@@ -252,12 +280,12 @@ impl App {
         trial
     }
 
-    /// Ink traps and serifs, seen from one letter: whether it has them, and whether they are everyone's or its own.
+    /// Corners, ink traps and serifs, seen from one letter: whether it has them, and whether they are everyone's or its own.
     fn details(&mut self, ui: &mut Ui, c: char) {
         let p = &mut self.project;
         let mut own = p.own.get(&c).copied().unwrap_or_default();
         let mut off = p.without.get(&c).copied().unwrap_or_default();
-        let (traps, serifs) = (p.traps_of(c), p.serifs_of(c));
+        let (traps, serifs, edges) = (p.traps_of(c), p.serifs_of(c), p.edges_of(c));
         let words = [(false, "On every letter"), (true, "Only on this")];
         macro_rules! detail { ($title:literal, $field:ident, $now:expr, $controls:ident) => {
             let mut on = $now.on;
@@ -273,6 +301,7 @@ impl App {
                 if let Some(k) = &mut own.$field { $controls(ui, k); } else { $controls(ui, &mut p.$field); }
             }
         } }
+        detail!("All corners", edges, edges, edge_controls);
         detail!("Ink traps", traps, traps, trap_controls);
         detail!("Serifs", serifs, serifs, serif_controls);
         if own == Default::default() { p.own.remove(&c); } else { p.own.insert(c, own); }
@@ -300,6 +329,10 @@ impl App {
         choice(ui, &mut mono, &[(false, "Own widths"), (true, "Monospaced")]);
         if mono != p.mono.is_some() { p.mono = mono.then_some(p.blocks.map_or(600.0, |b| b.width + b.slit)); }
         if let Some(w) = &mut p.mono { fader(ui, "Each letter takes", &whole(*w), w, 300.0..=1000.0, 600.0, H); }
+        }
+
+        if fold(ui, "Every corner", "Corners", Some(&mut p.edges.on)) {
+            edge_controls(ui, &mut p.edges);
         }
 
         if fold(ui, "Every serif", "Serifs", Some(&mut p.serifs.on)) {

@@ -112,7 +112,7 @@ impl App {
         ui.spacing_mut().item_spacing.y = 2.0;
         let mut off = self.project.without.get(&c).copied().unwrap_or_default();
         let own = self.project.own.get(&c).copied().unwrap_or_default();
-        for (on, icon, name, out) in [(own.traps.unwrap_or(self.project.traps).on, Icon::Trap, "Ink traps", &mut off.traps), (own.serifs.unwrap_or(self.project.serifs).on, Icon::Serif, "Serifs", &mut off.serifs)] {
+        for (on, icon, name, out) in [(own.edges.unwrap_or(self.project.edges).on, Icon::BendRound, "All corners", &mut off.edges), (own.traps.unwrap_or(self.project.traps).on, Icon::Trap, "Ink traps", &mut off.traps), (own.serifs.unwrap_or(self.project.serifs).on, Icon::Serif, "Serifs", &mut off.serifs)] {
             if !on { continue; }
             let mut seen = !*out;
             list_row(ui, icon, name, false, Some(&mut seen)).on_hover_text("The eye leaves it out of this letter.");

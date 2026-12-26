@@ -189,7 +189,7 @@ fn nothing_kept_is_out_of_date() {
         Box::new(|p| { p.bare.remove(&'o'); }),
         Box::new(|p| { p.serifs.on = true; }),
         Box::new(|p| { p.traps.on = true; }),
-        Box::new(|p| { p.without.insert('n', gutenberg_core::Without { serifs: true, traps: false }); }),
+        Box::new(|p| { p.without.insert('n', gutenberg_core::Without { serifs: true, traps: false, ..Default::default() }); }),
         Box::new(|p| { p.sides.insert('n', Side { left: 9.0, right: -4.0 }); }),
         Box::new(|p| { p.spacing = 1.2; }),
         Box::new(|p| { p.heavy_trims.insert('g', Trim { stroke: 0.8, width: 1.0 }); }),

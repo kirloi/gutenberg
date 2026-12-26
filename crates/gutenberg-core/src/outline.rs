@@ -157,9 +157,11 @@ pub fn set_corners(o: &mut [Contour], all: &Corners) {
 
 /// The outline with its corners as they were asked for. Curves are followed as well as straight sides, and
 /// where two corners want the same side they share it.
-pub fn softened(o: &[Contour]) -> Outline { o.iter().map(soften).collect() }
+pub fn softened(o: &[Contour]) -> Outline { o.iter().map(|c| soften(c, false)).collect() }
 
-fn soften(c: &Contour) -> Contour {
+/// With `every`, a corner asked for gets its points even where there is next to nothing to round, so that
+/// all weights of a letter have the same ones.
+pub fn soften(c: &Contour, every: bool) -> Contour {
     let n = c.len();
     if n < 2 || c.nodes.iter().all(|k| k.soft <= 0.0) { return c.clone(); }
     let long: Vec<f64> = (0..n).map(|i| if i < c.sides() { c.seg(i).arclen(0.05) } else { 0.0 }).collect();
@@ -168,11 +170,11 @@ fn soften(c: &Contour) -> Contour {
         if c.nodes[i].soft <= 0.0 || (c.open && (i == 0 || i == n - 1)) { return 0.0; }
         let (u, v) = (tangent(&c.seg((i + n - 1) % n), true), tangent(&c.seg(i), false));
         let turn = u.cross(v).atan2(u.dot(v)).abs();
-        if turn < 0.05 { 0.0 } else if c.nodes[i].bend == Bend::Round { c.nodes[i].soft * (turn / 2.0).min(1.52).tan() } else { c.nodes[i].soft }
+        if turn < 0.05 { if every { 1e-3 } else { 0.0 } } else if c.nodes[i].bend == Bend::Round { c.nodes[i].soft * (turn / 2.0).min(1.52).tan() } else { c.nodes[i].soft }
     }).collect();
     let takes: Vec<f64> = (0..n).map(|i| {
         let share = |side: usize, other: usize| if want[i] + want[other] > long[side] * 0.998 { long[side] * 0.998 * want[i] / (want[i] + want[other]) } else { want[i] };
-        if want[i] <= 0.0 { 0.0 } else { share((i + n - 1) % n, (i + n - 1) % n).min(share(i, (i + 1) % n)) }
+        if want[i] <= 0.0 { 0.0 } else { share((i + n - 1) % n, (i + n - 1) % n).min(share(i, (i + 1) % n)).max(if every { 1e-6 } else { 0.0 }) }
     }).collect();
     let mut nodes = vec![];
     for i in 0..n {

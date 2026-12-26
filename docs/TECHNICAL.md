@@ -40,7 +40,7 @@ cargo test --release -p gutenberg-app speed -- --ignored --nocapture
 
 ## From drawing to family
 
-`family.rs`, in this order: the drawings lined up; points moved by hand; letters from numbers (`blocks.rs`) where nothing is drawn; layers, on the drawing or, for letters in `bare`, on nothing; width and bars; the two outer weights; points moved in those; serifs and ink traps (`details.rs`); spacing. Everything after the drawing is a setting in the project file, so nothing is baked in until someone makes several layers one shape, or a letter one drawing. Extra Light, Regular and Black always have the same points, and the weights between are interpolation.
+`family.rs`, in this order: the drawings lined up; points moved by hand; letters from numbers (`blocks.rs`) where nothing is drawn; layers, on the drawing or, for letters in `bare`, on nothing; width and bars; the two outer weights; points moved in those; serifs, ink traps and corners (`details.rs`); spacing. Everything after the drawing is a setting in the project file, so nothing is baked in until someone makes several layers one shape, or a letter one drawing. Extra Light, Regular and Black always have the same points, and the weights between are interpolation.
 
 A pull makes a new family in every frame. `rebuild` takes over whatever nothing changed about (`Work`), down to whole letters. The test `nothing_kept_is_out_of_date` compares it with a family made from nothing after each kind of change, so a new setting that shapes letters belongs in that test.
 
@@ -73,7 +73,8 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - Where a serif or an ink trap goes is decided once, on the Regular. Each master then gets the same points at its own places.
 - Beside a stem a trap follows the stem and takes only from the other stroke. Its width is the same from Regular to Black; below Regular there is less to cut, so it shrinks.
 - A trap that bends runs beside the curve instead of the stem, on an arc as sharp as that curve is near the join. It stops where less than about a fifth of a stem would be left.
-- `own` holds the serifs or traps of single letters, `without` the letters that go without. `Project::traps_of` and `serifs_of` say what a letter ends up with.
+- `edge` comes last and changes every corner, those of serifs and traps too. Which points are corners is also seen on the Regular, and each gets its points in every master, even where next to nothing is left to round. Where a stroke turns, as in L, no corner is larger than the stroke is thick; only its ends go rounder. A letter's room is measured before its corners are taken off, so nothing moves.
+- `own` holds the serifs, traps or corners of single letters, `without` the letters that go without. `Project::traps_of`, `serifs_of` and `edges_of` say what a letter ends up with.
 - In blocks every measure is a straight line between a thin letter and a solid one, so interpolation is exact.
 
 ## Reading Sketch

@@ -1,8 +1,8 @@
-//! What is put on finished letters: serifs, and ink traps. Neither touches the drawing. Where they go is
+//! What is put on finished letters: serifs, ink traps, and corners that aren't sharp. None of them touches the drawing. Where they go is
 //! decided once, on the Regular, and each master then gets the same points at its own places, so the
 //! weights in between still work.
 
-use crate::outline::{tangent, Contour, Ink, Node, Outline};
+use crate::outline::{self, tangent, Bend, Contour, Ink, Node, Outline};
 use crate::weight::Metrics;
 use kurbo::{ParamCurve, Point, Vec2};
 use serde::{Deserialize, Serialize};
@@ -57,15 +57,66 @@ pub struct Traps {
 }
 impl Default for Traps { fn default() -> Self { Traps { on: false, width: 26.0, depth: 70.0, tip: Tip::Square, slanted: true, bend: 0.0, angle: 90.0, open: 68.0 } } }
 
+/// What becomes of every corner there is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edges {
+    pub on: bool,
+    pub bend: Bend,
+    /// How large, where the ink has a corner. Two on one stroke share it, so a large one makes round ends.
+    pub size: f64,
+    /// How large where the white has one, in the joins.
+    pub inside: f64,
+    /// How much of the weight it takes: at 0 it is as large in Black as in Extra Light.
+    pub grows: f64,
+}
+impl Default for Edges { fn default() -> Self { EDGES[1].1 } }
+pub const EDGES: [(&str, Edges); 6] = [
+    ("Soft", Edges { on: false, bend: Bend::Round, size: 10.0, inside: 0.0, grows: 0.5 }),
+    ("Rounded", Edges { on: false, bend: Bend::Round, size: 26.0, inside: 8.0, grows: 0.5 }),
+    ("Pill", Edges { on: false, bend: Bend::Round, size: 200.0, inside: 0.0, grows: 0.5 }),
+    ("Bevel", Edges { on: false, bend: Bend::Straight, size: 24.0, inside: 0.0, grows: 0.5 }),
+    ("Scoop", Edges { on: false, bend: Bend::Scoop, size: 26.0, inside: 0.0, grows: 0.5 }),
+    ("Notch", Edges { on: false, bend: Bend::Notch, size: 18.0, inside: 0.0, grows: 0.5 }),
+];
+
+/// Changes the corners of all three masters alike: which ones there are is seen on the Regular.
+pub fn edge(all: [Outline; 3], stem: f64, bars: [f64; 3], e: &Edges) -> [Outline; 3] {
+    if !e.on || (e.size <= 0.0 && e.inside <= 0.0) { return all; }
+    let sizes: Vec<Vec<f64>> = all[1].iter().map(|c| (0..c.len()).map(|i| {
+        let (u, v) = (tangent(&c.seg((i + c.len() - 1) % c.len()), true), tangent(&c.seg(i), false));
+        let turn = u.cross(v).atan2(u.dot(v));
+        // Less than 20 degrees is a curve in two pieces, not a corner.
+        if turn.abs() < 0.35 { 0.0 } else if turn > 0.0 { e.size } else { e.inside }
+    }).collect()).collect();
+    // The end of a stroke may go as round as it can. Where a stroke turns, as in L, a corner larger than the
+    // stroke is thick would leave it thin there.
+    let ends: Vec<Vec<bool>> = all[1].iter().zip(&sizes).map(|(c, s)| {
+        let n = c.len();
+        let short: Vec<bool> = (0..n).map(|i| c.is_line(i) && s[i] > 0.0 && s[(i + 1) % n] > 0.0 && c.nodes[i].p.distance(c.nodes[(i + 1) % n].p) < stem * 1.7).collect();
+        (0..n).map(|i| short[i] || short[(i + n - 1) % n]).collect()
+    }).collect();
+    let mut k = 0;
+    all.map(|o| {
+        let grown = (bars[k] / bars[1].max(1.0)).powf(e.grows);
+        let most = bars[k];
+        k += 1;
+        o.into_iter().zip(sizes.iter().zip(&ends)).map(|(mut c, (s, ends))| {
+            for (n, (s, end)) in c.nodes.iter_mut().zip(s.iter().zip(ends)) { n.soft = if *end { s * grown } else { (s * grown).min(most) }; n.bend = e.bend; }
+            outline::soften(&c, true)
+        }).collect()
+    })
+}
+
 /// A letter that goes without.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Without { pub serifs: bool, pub traps: bool }
+pub struct Without { pub serifs: bool, pub traps: bool, pub edges: bool }
 
 /// Details that are one letter's own, instead of the ones every letter has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Own { pub serifs: Option<Serifs>, pub traps: Option<Traps> }
+pub struct Own { pub serifs: Option<Serifs>, pub traps: Option<Traps>, pub edges: Option<Edges> }
 
 /// The three masters with their details on.
 pub fn dress(ch: char, plain: &[Outline; 3], m: &Metrics, bars: [f64; 3], serifs: &Serifs, traps: &Traps) -> [Outline; 3] {

@@ -1,6 +1,6 @@
 use gutenberg_core::blocks::Corner;
-use gutenberg_core::details::SERIFS;
-use gutenberg_core::{font, outline, sketch, Blocks, Family, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
+use gutenberg_core::details::{EDGES, SERIFS};
+use gutenberg_core::{font, Edges, outline, sketch, Blocks, Family, Layer, Mode, Own, Project, Serifs, Tip, Traps, Without};
 
 fn sample() -> Project {
     let mut p = Project::default();
@@ -56,7 +56,7 @@ fn ink_traps_are_as_wide_in_every_weight() {
 #[test]
 fn a_letter_can_go_without() {
     let mut p = Project { serifs: Serifs { on: true, ..Serifs::default() }, ..sample() };
-    p.without.insert('H', Without { serifs: true, traps: false });
+    p.without.insert('H', Without { serifs: true, traps: false, ..Default::default() });
     let (f, plain) = (Family::build(&p).unwrap(), Family::build(&sample()).unwrap());
     assert!((ink(&f, 'H', 1) - ink(&plain, 'H', 1)).abs() < 1.0);
     assert!(ink(&f, 'I', 1) > ink(&plain, 'I', 1));
@@ -203,7 +203,7 @@ fn open_corners_and_letters_of_their_own() {
     assert!(ink(&many, 'H', 1) < ink(&base, 'H', 1) - 400.0);
     // One letter with traps in a family without.
     let mut p = sample();
-    p.own.insert('n', Own { traps: Some(Traps { on: true, ..Traps::default() }), serifs: None });
+    p.own.insert('n', Own { traps: Some(Traps { on: true, ..Traps::default() }), ..Default::default() });
     let f = Family::build(&p).unwrap();
     assert!(ink(&f, 'n', 1) < ink(&base, 'n', 1) - 100.0);
     assert!((ink(&f, 'h', 1) - ink(&base, 'h', 1)).abs() < 1.0);
@@ -257,4 +257,34 @@ fn files_from_before_still_open() {
     let mut all: serde_json::Value = serde_json::from_str(&sample().save()).unwrap();
     assert!(all.as_object_mut().unwrap().remove("bare").is_some());
     assert!(Project::open(&all.to_string()).unwrap() == sample());
+}
+
+#[test]
+fn every_corner_of_every_letter() {
+    let plain = Family::build(&sample()).unwrap();
+    for (name, e) in EDGES {
+        for more in [0.0, 60.0] {
+            let p = Project { edges: Edges { on: true, inside: e.inside + more, ..e }, ..sample() };
+            let f = Family::build(&p).unwrap();
+            fits(&f, name);
+            for k in 0..3 {
+                // Nothing moves: the room is what it was, and so is the page.
+                for c in "HAvn7".chars() { assert!((f.glyphs[&c].masters[k].advance - plain.glyphs[&c].masters[k].advance).abs() < 0.01, "{name} {c}"); assert!((f.glyphs[&c].shift[k] - plain.glyphs[&c].shift[k]).abs() < 0.01, "{name} {c}"); }
+                if more == 0.0 { for c in "HAvn7".chars() { assert!(ink(&f, c, k) < ink(&plain, c, k), "{name} {c}"); } }
+                // An o has no corners.
+                assert!((ink(&f, 'o', k) - ink(&plain, 'o', k)).abs() < 1.0, "{name}");
+            }
+        }
+    }
+    // With traps and serifs on as well, in a letter of its own, and without.
+    let on = Edges { on: true, ..EDGES[2].1 };
+    let mut p = Project { edges: on, serifs: Serifs { on: true, ..SERIFS[1].1 }, traps: Traps { on: true, ..Traps::default() }, ..sample() };
+    fits(&Family::build(&p).unwrap(), "all three");
+    p = Project { edges: on, ..sample() };
+    p.without.insert('H', Without { edges: true, ..Without::default() });
+    p.own.insert('n', Own { edges: Some(Edges { on: true, ..EDGES[0].1 }), ..Own::default() });
+    let f = Family::rebuild(&p, Some((&sample(), &plain))).unwrap();
+    assert_eq!(f.glyphs[&'H'].masters[1].outline, plain.glyphs[&'H'].masters[1].outline);
+    assert!(ink(&f, 'n', 1) > ink(&Family::build(&Project { edges: on, ..sample() }).unwrap(), 'n', 1));
+    assert_eq!(Project::open(&p.save()).unwrap(), p);
 }

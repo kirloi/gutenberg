@@ -14,6 +14,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **SVG and PDF too.** In an SVG, names do the same. In a PDF there are none, so Gutenberg shows its shapes in order and you type which letters they are.
 - **One drawing, as many weights as you want.** One, a few or all eight, and you can change your mind later. No Light or Bold to draw. Where your eye disagrees, change the stroke or width of that letter at that end, and the weights between follow.
 - **A style for the whole font.** Serifs of any kind (slab, book, hairline, wedge, flare, typewriter, or your own numbers), ink traps as wide in Black as in Regular, straight or carrying the arch on into the stem, ending flat, round, in a point or at an angle, thinner bars, narrow or wide letters, one width for all. One letter can have its own. None of it touches the drawing, so all of it can be changed back.
+- **Every corner at once.** Make the whole font soft, rounded, or with ends as round as a pill, or bevel, scoop out or notch every corner, in every weight. One letter can have its own.
 - **Layers in every letter.** Each shape is a layer: click it on the page to pick it, Shift click for one more, and Delete takes it away. Layers add, cut, cross or leave out what is under them, and stay as they are; or make several into one shape. A drawing comes apart into layers and goes back together.
 - **Lined up.** Align points and shapes with each other, or one shape with the letter and its lines, and give three or more the same room between them.
 - **Blocks.** Start a square, monospaced font from a few numbers, from thin lines to solid blocks with slits.
@@ -37,7 +38,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 
 ## Not there yet
 
-Kerning suggestions, strokes that change thickness along the way, parts shared between letters, italics, scripts, pictures to trace, width as an axis of the variable font, and a Mac app of its own. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
+Kerning suggestions, strokes that change thickness along the way, parts shared between letters, italics, scripts, pictures to trace, width as an axis of the variable font, and a Mac app made only for the Mac. Two-storey g and other crowded letters need the most correcting in Black, more so in narrow widths.
 
 ## Run it
 

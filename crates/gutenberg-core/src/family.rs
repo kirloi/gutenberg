@@ -1,7 +1,7 @@
 //! From drawings to a family: heights, spacing, accents, and the three masters every weight comes from.
 
 use crate::blocks::Blocks;
-use crate::details::{dress, Own, Serifs, Traps, Without};
+use crate::details::{dress, edge, Edges, Own, Serifs, Traps, Without};
 use crate::kerning::Kerning;
 use crate::names;
 use crate::outline::{self, Contour, Corners, Ink, Outline};
@@ -65,6 +65,7 @@ pub struct Project {
     pub bare: BTreeSet<char>,
     pub serifs: Serifs,
     pub traps: Traps,
+    pub edges: Edges,
     /// Letters that leave a detail out.
     pub without: BTreeMap<char, Without>,
     /// Letters with a detail of their own.
@@ -163,7 +164,7 @@ impl Default for Project {
             name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, spacing: 1.0,
             thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
-            layers: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
+            layers: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
             weights: WEIGHTS.iter().map(|w| w.1).collect(), widths: false, wanted: Wanted::default(),
         }
     }
@@ -190,6 +191,11 @@ impl Project {
     pub fn traps_of(&self, c: char) -> Traps {
         let t = self.own.get(&c).and_then(|o| o.traps).unwrap_or(self.traps);
         Traps { on: t.on && !self.without.get(&c).is_some_and(|w| w.traps), ..t }
+    }
+
+    pub fn edges_of(&self, c: char) -> Edges {
+        let e = self.own.get(&c).and_then(|o| o.edges).unwrap_or(self.edges);
+        Edges { on: e.on && !self.without.get(&c).is_some_and(|w| w.edges), ..e }
     }
 
     /// Back to the drawing. Says whether there was anything to forget.
@@ -367,7 +373,7 @@ impl Family {
             });
             if let (Some(g), Some((p, f))) = (kept, before) {
                 // Not even its details or its room changed.
-                if f.work.spacer == spacer && p.spacing == project.spacing && p.sides.get(&ch) == project.sides.get(&ch) && p.serifs_of(ch) == project.serifs_of(ch) && p.traps_of(ch) == project.traps_of(ch) { own.remove(&ch); glyphs.insert(ch, g.clone()); continue; }
+                if f.work.spacer == spacer && p.spacing == project.spacing && p.sides.get(&ch) == project.sides.get(&ch) && p.serifs_of(ch) == project.serifs_of(ch) && p.traps_of(ch) == project.traps_of(ch) && p.edges_of(ch) == project.edges_of(ch) { own.remove(&ch); glyphs.insert(ch, g.clone()); continue; }
             }
             let plain = match (kept, own.remove(&ch)) {
                 (Some(g), _) => g.plain.clone(),
@@ -405,6 +411,10 @@ impl Family {
                 // One width for all: each stands in its middle, moved by what was added by hand.
                 for (s, o) in sides.iter_mut().zip(&raw) { let r = (w - outline::bounds(o).map_or(0.0, |b| b.width())) / 2.0; let d = (side.left - side.right) / 2.0; *s = (r + d, r - d); }
             }
+            // A corner that is taken off leaves the letter where it was: its room is measured from before that.
+            let sharp = std::array::from_fn::<_, 3, _>(|i| outline::bounds(&raw[i]));
+            let raw = edge(raw, metrics.stem, bars, &project.edges_of(ch));
+            for ((s, a), o) in sides.iter_mut().zip(sharp).zip(&raw) { if let Some((a, b)) = a.zip(outline::bounds(o)) { s.0 += b.x0 - a.x0; s.1 += a.x1 - b.x1; } }
             let shift = std::array::from_fn(|i| sides[i].0 - outline::bounds(&raw[i]).map_or(0.0, |b| b.x0));
             let mut sides = sides.into_iter();
             let masters = raw.map(|o| space(o, sides.next().unwrap()));
