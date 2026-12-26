@@ -945,7 +945,7 @@ fn pictures() {
 
 /// The sample with a few things wrong in it, seen by the checks.
 fn wrong(tall: f32) -> Harness<'static, Option<App>> {
-    let mut h = open(quiet(), [1280.0, tall], egui::Theme::Light, true);
+    let mut h = open(quiet(), [1280.0, tall], egui::Theme::Light, false);
     let a = app(&mut h);
     let f = a.family.as_ref().unwrap();
     let mut thick = f.drawn[&'h'].clone();
@@ -986,7 +986,7 @@ fn checks_find_fix_and_leave() {
 
 #[test]
 fn a_picture_of_letters_becomes_a_font() {
-    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
     app(&mut h).test.page = gutenberg_core::proof::Page::Letters;
     app(&mut h).test.all = false;
     let (_, png) = app(&mut h).sheets(false).unwrap().remove(0);
@@ -1023,7 +1023,7 @@ fn a_picture_of_letters_becomes_a_font() {
 
 #[test]
 fn suggested_pairs_become_yours_when_pulled() {
-    let mut h = open(quiet(), [1280.0, 2400.0], egui::Theme::Light, true);
+    let mut h = open(quiet(), [1280.0, 2400.0], egui::Theme::Light, false);
     app(&mut h).go(Tab::Kern);
     h.run_steps(3);
     let now = |h: &mut Harness<'static, Option<App>>| app(h).family.as_ref().unwrap().kern('T', 'o', 400.0);
@@ -1052,7 +1052,7 @@ fn suggested_pairs_become_yours_when_pulled() {
 
 #[test]
 fn italics_come_beside_the_upright_letters() {
-    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
     app(&mut h).go(Tab::Family);
     h.run_steps(3);
     h.get_by_label("Italics").click();
@@ -1073,7 +1073,7 @@ fn italics_come_beside_the_upright_letters() {
 #[test]
 fn letters_are_joined_and_given_other_forms_with_a_click() {
     use gutenberg_core::names;
-    let mut h = open(quiet(), [1280.0, 1400.0], egui::Theme::Light, true);
+    let mut h = open(quiet(), [1280.0, 1400.0], egui::Theme::Light, false);
     app(&mut h).letter = 'a';
     app(&mut h).go(Tab::Letters);
     h.run_steps(3);
@@ -1100,4 +1100,20 @@ fn letters_are_joined_and_given_other_forms_with_a_click() {
     h.run_steps(4);
     assert_eq!(app(&mut h).letter, 'a');
     assert!(!app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&a2) && app(&mut h).family.as_ref().unwrap().glyphs.contains_key(&fi));
+}
+
+#[test]
+fn weights_are_chosen_by_their_letters() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).go(Tab::Family);
+    h.run_steps(3);
+    let mut press = |name: &str| { h.get_all_by_label(name).next().unwrap().click(); h.run_steps(3); app(&mut h).project.weights.clone() };
+    assert_eq!(press("The usual four"), [300, 400, 500, 700]);
+    // The names are on the buttons for whoever can't see them. The first of that name is in the list, the others on the page.
+    assert_eq!(press("One weight"), [400]);
+    assert_eq!(press("Bold"), [700]);
+    assert_eq!(press("Two weights"), [400, 700]);
+    assert_eq!(press("Black"), [400, 700, 900]);
+    assert_eq!(press("Bold"), [400, 900]);
+    assert_eq!(press("All eight").len(), 8);
 }

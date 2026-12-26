@@ -1,7 +1,7 @@
 //! What each tab puts on the stage and beside it.
 
 use crate::app::{line, percent, scroll, signed, weight_name, App, Format, Show, Tab, What, NARROW, WIDE};
-use crate::draw;
+use crate::draw::{self, Icon};
 use crate::kern::COMMON;
 use crate::parts::*;
 use crate::platform;
@@ -90,7 +90,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if primary(ui, "Open a drawing or photo…", true).clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
-            if button(ui, "Family…", true).clicked() { self.over = Some(crate::settings::Over::Family); }
+            if icon_button(ui, Icon::Settings, "Family settings", false, true).clicked() { self.over = Some(crate::settings::Over::Family); }
         });
         self.first_steps(ui);
         self.more_forms(ui);
@@ -235,7 +235,7 @@ impl App {
 
             if several {
                 heading(ui, "Across the weights");
-                choice(ui, &mut kerning.progressive, &[(true, "Progressive"), (false, "All the same")]);
+                faces(ui, &mut kerning.progressive, &[(true, Face::Icon(Icon::Rising), "Progressive", "Heavier weights take more of it."), (false, Face::Icon(Icon::Even), "All the same", "As much in every weight.")]);
             }
             if several && kerning.progressive {
                 fader(ui, "In Extra Light", &percent(kerning.thin), &mut kerning.thin, 0.5..=1.5, gutenberg_core::kerning::THIN, 36.0);
@@ -383,7 +383,7 @@ impl App {
         let was = i.on;
         if section(ui, "Italics", Some(&mut i.on)) {
             if i.on && !was { self.leaning = true; }
-            choice(ui, &mut self.leaning, &[(false, "Upright"), (true, "Italic")]);
+            faces(ui, &mut self.leaning, &[(false, upright(), "Upright", "To look at here."), (true, leaning(), "Italic", "To look at here.")]);
             fader(ui, "Slant", &format!("{:.1}°", i.angle), &mut i.angle, 2.0..=20.0, 9.0, 36.0);
             fader(ui, "Correct the curves", &percent(i.curves), &mut i.curves, 0.0..=1.5, 1.0, 36.0);
             note(ui, "Slanting alone makes an o fat on one side and thin on the other. This puts it right, in every weight. They are exported beside the upright ones.");
@@ -451,16 +451,15 @@ impl App {
             ui.add_space(2.0);
             if weights.len() > 1 { choice(ui, &mut self.what, &[(What::One, "One, variable"), (What::All, &format!("{} fonts", weights.len()))]); }
             heading(ui, "Versions");
-            let mut kinds = KINDS.to_vec();
-            for row in kinds.chunks_mut(3) { ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let w = (ui.available_width() - 12.0) / 3.0;
-                for k in row { let on = self.project.made.contains(k); if tile(ui, k.name(), on, w).clicked() { if !on { self.project.made.insert(*k); } else if self.project.made.len() > 1 { self.project.made.remove(k); } } }
-            }); }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let w = (ui.available_width() - 20.0) / 6.0;
+                for (k, path) in KINDS.iter().zip(crate::inspect::version_pictures()) { let on = self.project.made.contains(k); if picture_tile(ui, path, k.name(), on, w).clicked() { if !on { self.project.made.insert(*k); } else if self.project.made.len() > 1 { self.project.made.remove(k); } } }
+            });
             if self.project.italic.on { note(ui, "With italics, set on the Family page."); }
             if weights.len() > 1 && self.what == What::One && self.project.made.iter().any(|k| *k != Kind::Plain) { note(ui, "Only Plain can be variable. The others come as one font for each weight."); }
-            if phone { weight_picker(ui, &mut self.project.weights); choice(ui, &mut self.project.widths, &[(false, "One width"), (true, "Three widths")]); }
-            choice(ui, &mut self.format, &[(Format::Ttf, "TTF, for apps"), (Format::Woff2, "WOFF2, for sites")]);
+            if phone { weight_picker(ui, &mut self.project.weights); faces(ui, &mut self.project.widths, &[(false, one_width(), "One width", ""), (true, three_widths(), "Three widths", "A condensed and an extended family beside it.")]); }
+            faces(ui, &mut self.format, &[(Format::Ttf, Face::Word("TTF"), "For apps", "To install on a computer."), (Format::Woff2, Face::Word("WOFF2"), "For sites", "Smaller, for browsers.")]);
             if self.is_sample() { note(ui, "The sample is Inter Regular, by The Inter Project Authors. What you export from it stays under its licence, the SIL Open Font License."); }
             ui.add_space(6.0);
             go = primary(ui, "Export", true).clicked();

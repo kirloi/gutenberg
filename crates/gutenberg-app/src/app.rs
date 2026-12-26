@@ -131,6 +131,7 @@ impl App {
         let mut sample = Project::default();
         sample.take(&sketch::read(SAMPLE).expect("the sample is part of the app"));
         let guide = Family::build(&sample).expect("the sample has letters");
+        crate::parts::take_letters(&guide);
         let mut app = App {
             start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, join: String::new(), photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',

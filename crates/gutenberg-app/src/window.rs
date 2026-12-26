@@ -181,7 +181,7 @@ impl App {
                 heading(ui, "Weights");
                 weight_picker(ui, &mut self.project.weights);
                 heading(ui, "Widths");
-                choice(ui, &mut self.project.widths, &[(false, "One"), (true, "Three")]);
+                faces(ui, &mut self.project.widths, &[(false, one_width(), "One width", ""), (true, three_widths(), "Three widths", "A condensed and an extended family beside it.")]);
             }),
             Tab::Draw | Tab::Kern => {
                 if self.tab == Tab::Draw {
@@ -258,6 +258,8 @@ impl App {
         let pair = self.space.pair().filter(|_| kern);
         let stops = self.stops();
         let n = stops.len();
+        // The list beside it may have left only one a moment ago, and with one there is nothing to choose.
+        if n < 2 { return ui.ctx().request_repaint(); }
         let w = (r.width() / n as f32).min(150.0);
         let r = Rect::from_center_size(r.center(), vec2(w * n as f32, r.height()));
         let x_at = |v: f64| { let i = stops.iter().rposition(|s| *s <= v).unwrap_or(0).min(n - 2); r.left() + (i as f32 + 0.5 + ((v - stops[i]) / (stops[i + 1] - stops[i])) as f32) * w };

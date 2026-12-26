@@ -56,10 +56,10 @@ fn edge_pictures() -> &'static [BezPath] {
 const BENDS: [(Bend, Icon, &str, &str); 4] = [(Bend::Round, Icon::BendRound, "Round", "From one side into the other"), (Bend::Straight, Icon::BendStraight, "Bevel", "Straight across"), (Bend::Scoop, Icon::BendScoop, "Scoop", "A round that goes in"), (Bend::Notch, Icon::BendNotch, "Notch", "A square step in")];
 
 fn edge_controls(ui: &mut Ui, e: &mut Edges) {
-    for (row, pictures) in EDGES.chunks(3).zip(edge_pictures().chunks(3)) {
+    for (row, pictures) in EDGES.chunks(6).zip(edge_pictures().chunks(6)) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - 12.0) / 3.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let w = (ui.available_width() - 20.0) / 6.0;
             for ((name, k), path) in row.iter().zip(pictures) {
                 let k = Edges { on: true, ..*k };
                 if picture_tile(ui, path, name, *e == k, w).clicked() { *e = k; }
@@ -72,10 +72,10 @@ fn edge_controls(ui: &mut Ui, e: &mut Edges) {
 }
 
 fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
-    for (row, pictures) in SERIFS.chunks(3).zip(serif_pictures().chunks(3)) {
+    for (row, pictures) in SERIFS.chunks(6).zip(serif_pictures().chunks(6)) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - 12.0) / 3.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let w = (ui.available_width() - 20.0) / 6.0;
             for ((name, k), path) in row.iter().zip(pictures) {
                 let k = Serifs { on: true, ..*k };
                 if picture_tile(ui, path, name, *s == k, w).clicked() { *s = k; }
@@ -91,13 +91,13 @@ fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
 }
 
 /// A stem with a foot, in each version.
-fn version_pictures() -> &'static [BezPath] {
+pub fn version_pictures() -> &'static [BezPath] {
     static ALL: std::sync::OnceLock<Vec<BezPath>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let mut o = KRect::new(-45.0, 0.0, 135.0, 170.0).to_path(0.1);
         o.extend(KRect::new(5.0, 50.0, 85.0, 120.0).to_path(0.1).elements().iter().copied());
         let s = family::Shape { outline: outline::tidy(&outline::from_path(&o), 700.0), advance: 0.0 };
-        let e = Effects { line: 12.0, inline: 14.0, far: 40.0, gap: 9.0, bridge: 24.0, ..Effects::default() };
+        let e = Effects { line: 12.0, inline: 14.0, far: 48.0, gap: 24.0, bridge: 24.0, ..Effects::default() };
         KINDS.iter().map(|k| { let p = outline::path(&e.on(*k, &s, 50.0).outline); let b = p.bounding_box(); gutenberg_core::kurbo::Affine::translate((45.0 - b.center().x, 85.0 - b.center().y)) * p }).collect()
     })
 }
@@ -189,21 +189,19 @@ impl App {
                 let some = e.any_picked();
                 let (smooth, curves) = (e.all_smooth(), e.all_curves());
                 let mut every = false;
-                for row in [
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 28.0) / 8.0;
+                    for (icon, name, d, on, what) in [
                     [(Icon::Sharp, "Corner", Some(Do::Corner), !smooth, "Each side goes its own way"), (Icon::Smooth, "Smooth", Some(Do::Smooth), smooth, "One side goes on into the other"), (Icon::Side, "Straight", Some(Do::Straight), !curves, "The sides between the points"), (Icon::Curve, "Curved", Some(Do::Curved), curves, "The sides between the points")],
                     [(Icon::AddPoint, "Add", Some(Do::Between), false, "One more between the points"), (Icon::LosePoint, "Remove", Some(Do::Remove), false, "The shape closes over it"), (Icon::Clean, "Clean up", Some(Do::Clean), false, "As few points as the shape needs, where a curve turns"), (Icon::Every, "Pick all", None, false, "Ctrl A")],
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let w = (ui.available_width() - 12.0) / 4.0;
-                        for (icon, name, d, on, what) in row {
+                    ].into_iter().flatten() {
                             let can = some || matches!(d, None | Some(Do::Clean));
                             let r = ui.add_enabled_ui(can, |ui| icon_tile(ui, icon, name, on && some, w)).inner.on_hover_text(what);
                             if !can { continue; }
                             match d { Some(d) => hit(r, d), None => every |= r.clicked() }
-                        }
-                    });
-                }
+                    }
+                });
                 if every { e.pick_all(); }
                 if !some { note(ui, "Pick points on the page first, by a click or with a frame around them."); }
             }
@@ -311,7 +309,7 @@ impl App {
             if button(ui, "Make it its own", true).on_hover_text("It stays as it is, and no longer changes with the others.").clicked() { self.project.layers.get_mut(&c).unwrap()[self.chosen[0]].tie = None; }
         }
         heading(ui, "On other letters");
-        choice(ui, &mut self.together, &[(true, "Change together"), (false, "Copies")]);
+        faces(ui, &mut self.together, &[(true, Face::Icon(Icon::Link), "Change together", "Change one and all change."), (false, Face::Icon(Icon::Copy), "Copies", "Each is its own from then on.")]);
         let mut put = false;
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.put_on).hint_text("HEFT").margin(egui::Margin::symmetric(12, 8)).desired_width(ui.available_width() - 150.0)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Letters to put it on"));
@@ -378,10 +376,10 @@ impl App {
         }
 
         if fold(ui, "Versions", "Versions", None) {
-            for (row, pictures) in KINDS.chunks(3).zip(version_pictures().chunks(3)) {
+            for (row, pictures) in KINDS.chunks(6).zip(version_pictures().chunks(6)) {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let w = (ui.available_width() - 12.0) / 3.0;
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 20.0) / 6.0;
                     for (k, path) in row.iter().zip(pictures) { if picture_tile(ui, path, k.name(), p.seen == *k, w).clicked() { p.seen = *k; } }
                 });
             }
@@ -417,7 +415,7 @@ impl App {
             fader(ui, "Slits", &whole(k.slit), &mut k.slit, 8.0..=110.0, 30.0, H);
             fader(ui, "Width", &whole(k.width), &mut k.width, 260.0..=900.0, 520.0, H);
             if k.fill > 0.995 { note(ui, "Solid: only the slits are left, so the weights above Regular look the same."); }
-            choice(ui, &mut k.unicase, &[(false, "Small letters"), (true, "Only capitals")]);
+            faces(ui, &mut k.unicase, &[(false, Face::Word("Aa"), "Small letters", ""), (true, Face::Word("AA"), "Only capitals", "")]);
             if !k.unicase { fader(ui, "Their height", &whole(k.x_height), &mut k.x_height, 380.0..=600.0, 520.0, H); }
             pick(ui, &mut k.corner, &[(Corner::Square, Icon::Sharp, "Square", "As sharp as they come"), (Corner::Round, Icon::BendRound, "Round", "A part of a circle"), (Corner::Cut, Icon::BendStraight, "Cut", "Straight across")]);
             if k.corner != Corner::Square { fader(ui, "Corners", &whole(k.radius), &mut k.radius, 4.0..=240.0, 60.0, H); }

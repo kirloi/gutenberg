@@ -1,7 +1,7 @@
 //! The Test page: the font on a sheet of paper, as it will be read, and that sheet as a file.
 
 use crate::app::{percent, scroll, App};
-use crate::draw;
+use crate::draw::{self, Icon};
 use crate::parts::*;
 use crate::platform;
 use crate::window::place;
@@ -76,26 +76,26 @@ impl App {
         place(ui, "test", side, |ui| scroll(ui, "test", |ui| {
             let t = &mut self.test;
             heading(ui, "Page");
-            for row in PAGES.chunks(2) { ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; let w = (ui.available_width() - 6.0) / 2.0; for (p, name) in row { if tile(ui, name, t.page == *p, w).clicked() { t.page = *p; } } }); }
+            faces(ui, &mut t.page, &[(Page::Text, Face::Icon(Icon::Lines), "Text", "A page to read, in three sizes."), (Page::Sizes, sizes(), "Sizes", "From a title down to small print."), (Page::Weights, weights(), "Weights", "Each weight, large and as text."), (Page::Letters, Face::Icon(Icon::Letters), "Letters", "All of them on one page.")]);
             if t.page != Page::Letters {
                 heading(ui, "Words");
-                for row in [[(Words::English, "English"), (Words::Portuguese, "Português")], [(Words::Spacing, "Spacing"), (Words::Own, "Your own")]] { ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; let w = (ui.available_width() - 6.0) / 2.0; for (k, name) in row { if tile(ui, name, t.words == k, w).clicked() { t.words = k; } } }); }
+                faces(ui, &mut t.words, &[(Words::English, Face::Word("EN"), "English", ""), (Words::Portuguese, Face::Word("PT"), "Português", ""), (Words::Spacing, Face::Word("nono"), "Spacing", "Every letter between straight and round ones."), (Words::Own, Face::Icon(Icon::Pencil), "Your own", "Write or paste any text.")]);
                 if t.words == Words::Own { ui.add(egui::TextEdit::multiline(&mut t.own).hint_text("Write or paste any text").desired_rows(4).margin(egui::Margin::symmetric(12, 8)).desired_width(f32::INFINITY)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Your own words")); }
                 if t.words == Words::Spacing { note(ui, "Every letter between straight and round ones. Where one looks loose or tight, change its room."); }
                 ui.add_space(2.0);
                 if t.page != Page::Sizes { fader(ui, "Size", &format!("{:.1} pt", t.size), &mut t.size, 6.0..=24.0, 11.0, 34.0); t.size = (t.size * 2.0).round() / 2.0; }
                 fader(ui, "Line height", &percent(t.leading), &mut t.leading, 1.0..=2.0, 1.4, 34.0);
             }
-            if self.project.italic.on { choice(ui, &mut self.leaning, &[(false, "Upright"), (true, "Italic")]); }
+            if self.project.italic.on { faces(ui, &mut self.leaning, &[(false, upright(), "Upright", ""), (true, leaning(), "Italic", "")]); }
             let there = self.family.as_ref().map(|f| f.forms()).unwrap_or_default();
             if !there.is_empty() {
                 heading(ui, "Alternates");
-                for row in there.into_iter().collect::<Vec<_>>().chunks(2) { ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 6.0; let w = (ui.available_width() - 6.0) / 2.0; for n in row { let on = t.forms.contains(n); if tile(ui, &crate::forms::set(*n), on, w).clicked() { if on { t.forms.remove(n); } else { t.forms.insert(*n); } } } }); }
+                for row in there.into_iter().collect::<Vec<_>>().chunks(3) { ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 4.0; let w = (ui.available_width() - 8.0) / 3.0; for n in row { let on = t.forms.contains(n); if tile(ui, &crate::forms::set(*n), on, w).clicked() { if on { t.forms.remove(n); } else { t.forms.insert(*n); } } } }); }
                 ui.add_space(2.0);
             }
-            choice(ui, &mut t.night, &[(false, "Black on white"), (true, "White on black")]);
+            faces(ui, &mut t.night, &[(false, Face::Paper(false), "Black on white", ""), (true, Face::Paper(true), "White on black", "")]);
             heading(ui, "Save");
-            choice(ui, &mut t.all, &[(true, "All pages"), (false, "This page")]);
+            faces(ui, &mut t.all, &[(true, Face::Icon(Icon::Copy), "All pages", "In one file, or a picture of each."), (false, Face::Icon(Icon::Page), "This page", "Only the one you see.")]);
             ui.horizontal(|ui| {
                 if button(ui, "As a PDF", true).on_hover_text("A4, sharp at any size, to print or send.").clicked() { save = Some(true); }
                 if button(ui, "As a picture", true).on_hover_text("A PNG for each page.").clicked() { save = Some(false); }

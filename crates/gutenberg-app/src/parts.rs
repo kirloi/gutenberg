@@ -41,6 +41,86 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, all: &[(T, &str)]) 
     before != *now
 }
 
+/// What stands on a button in the place of words. The words are in what comes up over it.
+pub enum Face { Icon(Icon), /// A few letters that say it themselves.
+    Word(&'static str), /// Letters as they come out, in font units on their baseline.
+    Shape(gutenberg_core::kurbo::BezPath), /// Paper and ink: black, or white on black.
+    Paper(bool) }
+
+fn face(ui: &Ui, r: Rect, f: &Face, on: bool, ink: Color32) {
+    use gutenberg_core::kurbo::{Affine, Shape as _};
+    let shape = |r: Rect, s: &gutenberg_core::kurbo::BezPath, ink| {
+        let b = s.bounding_box();
+        let k = 19.0 / 1000.0;
+        draw::fill(&ui.painter().with_clip_rect(r), r, &(Affine::new([k, 0.0, 0.0, -k, r.width() as f64 / 2.0 - b.center().x * k, r.height() as f64 / 2.0 + 350.0 * k]) * s), ink);
+    };
+    match f {
+        Face::Icon(i) => draw::icon(ui.painter(), r.center(), 18.0, *i, ink),
+        Face::Word(w) => { ui.painter().text(r.center(), Align2::CENTER_CENTER, *w, if on { semi(12.5) } else { medium(12.5) }, ink); }
+        Face::Shape(s) => shape(r, s, ink),
+        Face::Paper(night) => {
+            let sheet = Rect::from_center_size(r.center(), vec2(26.0, 20.0));
+            let (paper, ink) = if *night { (Color32::BLACK, Color32::WHITE) } else { (Color32::WHITE, Color32::BLACK) };
+            ui.painter().rect(sheet, 2.0, paper, Stroke::new(1.0, Color32::from_gray(128)), StrokeKind::Outside);
+            shape(sheet, &letter(400), ink);
+        }
+    }
+}
+
+/// A few options in one track, each with a picture. Over it comes its name, and what it does.
+pub fn faces<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, all: &[(T, Face, &str, &str)]) -> bool {
+    let b = brand(ui);
+    let before = *now;
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    ui.painter().rect_filled(track, ROUND + 1.0, b.tile);
+    let w = (track.width() - 4.0) / all.len() as f32;
+    for (i, (v, picture, name, what)) in all.iter().enumerate() {
+        let r = Rect::from_min_size(track.min + vec2(2.0 + i as f32 * w, 2.0), vec2(w, 28.0));
+        let resp = ui.interact(r, ui.next_auto_id().with(("face", all[0].2, *name)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let on = *now == *v;
+        resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, *name));
+        if on { ui.painter().rect_filled(r, ROUND, b.ink); } else if resp.hovered() { ui.painter().rect_filled(r, ROUND, b.tile_hover); }
+        face(ui, r, picture, on, if on { b.on_ink } else { b.ink });
+        focus(ui, r, &resp);
+        if says(resp, name, what).clicked() { *now = *v; }
+    }
+    before != *now
+}
+
+/// What comes up over a button without words: its name, and under it what it does.
+fn says(r: Response, name: &str, what: &str) -> Response {
+    r.on_hover_ui(|ui| { ui.label(egui::RichText::new(name).font(semi(13.0))); if !what.is_empty() { ui.label(what); } })
+}
+
+static LETTERS: std::sync::OnceLock<(Vec<gutenberg_core::kurbo::BezPath>, gutenberg_core::kurbo::BezPath)> = std::sync::OnceLock::new();
+/// Takes the letters that stand on buttons from a family there always is: an A in every weight, and one that leans.
+pub fn take_letters(f: &gutenberg_core::Family) {
+    LETTERS.get_or_init(|| {
+        let a = |f: &gutenberg_core::Family, w: f64| f.glyphs.get(&'A').map(|g| gutenberg_core::outline::path(&g.at(w).outline)).unwrap_or_default();
+        let italic = gutenberg_core::italic::Italic { on: true, angle: 14.0, curves: 1.0 };
+        (gutenberg_core::WEIGHTS.iter().map(|w| a(f, w.1 as f64)).collect(), a(&f.leaning(&italic), 400.0))
+    });
+}
+fn letter(weight: u16) -> gutenberg_core::kurbo::BezPath { LETTERS.get().and_then(|l| l.0.get((weight as usize / 100).saturating_sub(2))).cloned().unwrap_or_default() }
+/// Several A side by side: how heavy, how large, how wide.
+fn row(all: &[(u16, f64, f64)]) -> Face {
+    use gutenberg_core::kurbo::{Affine, BezPath, Shape as _};
+    let (mut path, mut x) = (BezPath::new(), 0.0);
+    for &(weight, size, width) in all {
+        let a = Affine::scale_non_uniform(size * width, size) * letter(weight);
+        let b = a.bounding_box();
+        path.extend((Affine::translate((x - b.x0, 0.0)) * a).elements().iter().copied());
+        x += b.width() + 110.0;
+    }
+    Face::Shape(path)
+}
+pub fn upright() -> Face { Face::Shape(letter(400)) }
+pub fn leaning() -> Face { Face::Shape(LETTERS.get().map(|l| l.1.clone()).unwrap_or_default()) }
+pub fn one_width() -> Face { upright() }
+pub fn three_widths() -> Face { row(&[(400, 1.0, 0.66), (400, 1.0, 1.0), (400, 1.0, 1.4)]) }
+pub fn sizes() -> Face { row(&[(400, 0.55, 1.0), (400, 0.8, 1.0), (400, 1.1, 1.0)]) }
+pub fn weights() -> Face { row(&[(200, 0.9, 1.0), (500, 0.9, 1.0), (900, 0.9, 1.0)]) }
+
 /// Every button with words is a grey tile, so it never reads as a label.
 pub fn button(ui: &mut Ui, title: &str, on: bool) -> Response { word_button(ui, title, on, false) }
 /// The one thing the panel is for: red.
@@ -295,14 +375,13 @@ pub fn picture_tile(ui: &mut Ui, path: &gutenberg_core::kurbo::BezPath, title: &
 }
 fn named_tile(ui: &mut Ui, title: &str, on: bool, width: f32, picture: impl FnOnce(&Ui, Rect, Color32)) -> Response {
     let b = brand(ui);
-    let (r, resp) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, title));
     ui.painter().rect_filled(r, ROUND, if on { b.ink } else if resp.hovered() { b.tile_hover } else { b.tile });
     let ink = if on { b.on_ink } else { b.ink }.gamma_multiply(if ui.is_enabled() { 1.0 } else { 0.35 });
-    picture(ui, Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 6.0), pos2(r.right() - 3.0, r.top() + 30.0)), ink);
-    ui.painter().text(pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, title, medium(if width < 40.0 { 10.0 } else { 11.0 }), ink);
+    picture(ui, Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 5.0), pos2(r.right() - 3.0, r.bottom() - 5.0)), ink);
     focus(ui, r, &resp);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    says(resp, title, "").on_disabled_hover_text(title).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A name in a list, with room for an eye at its end.
@@ -358,25 +437,32 @@ pub fn card(ui: &mut Ui, icon: Icon, title: &str, under: &str, on: bool) -> bool
 
 /// Which weights a family has. With one, another takes its place; with more, each goes in or out.
 pub fn weight_picker(ui: &mut Ui, now: &mut Vec<u16>) {
-    let mut one = now.len() == 1;
-    if choice(ui, &mut one, &[(true, "One weight"), (false, "Several")]) {
-        *now = if one { vec![if now.contains(&400) { 400 } else { now[0] }] } else if now[0] == 400 { vec![400, 700] } else { vec![400, now[0]] };
-        now.sort();
+    let b = brand(ui);
+    // The usual choices by how many they are. Any other is made from one of them, letter by letter.
+    let sets: [(usize, &[u16]); 3] = [(2, &[400, 700]), (4, &[300, 400, 500, 700]), (8, &[200, 300, 400, 500, 600, 700, 800, 900])];
+    let mut set = if now.len() == 1 { 1 } else { sets.iter().find(|s| s.1 == &now[..]).map_or(0, |s| s.0) };
+    if faces(ui, &mut set, &[(1, Face::Word("1"), "One weight", "Then choose which."), (2, Face::Word("2"), "Two weights", "Regular and Bold. Tap the letters to add and take away."), (4, Face::Word("4"), "The usual four", "Light, Regular, Medium and Bold."), (8, Face::Word("8"), "All eight", "From Extra Light to Black.")]) {
+        *now = match sets.iter().find(|s| s.0 == set) { Some(s) => s.1.to_vec(), None => vec![if now.contains(&400) { 400 } else { now[0] }] };
     }
-    let w = (ui.available_width() - 6.0) / 2.0;
+    let one = now.len() == 1 && set == 1;
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for pair in gutenberg_core::WEIGHTS.chunks(2) {
-            ui.horizontal(|ui| for (_, n, _) in pair {
-                if !tile(ui, &crate::app::weight_name(*n as f64), now.contains(n), w).clicked() { continue; }
-                if one { *now = vec![*n]; } else if !now.contains(n) { now.push(*n); now.sort(); } else if now.len() > 1 { now.retain(|k| k != n); }
-            });
-        }
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 14.0) / 8.0;
+            for (_, n, _) in gutenberg_core::WEIGHTS {
+                let name = crate::app::weight_name(n as f64);
+                let on = now.contains(&n);
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 42.0), Sense::click());
+                resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
+                ui.painter().rect_filled(r, ROUND, if on { b.ink } else if resp.hovered() { b.tile_hover } else { b.tile });
+                let ink = if on { b.on_ink } else { b.ink };
+                face(ui, Rect::from_min_max(r.min, pos2(r.right(), r.top() + 28.0)), &Face::Shape(letter(n)), on, ink);
+                ui.painter().text(pos2(r.center().x, r.bottom() - 9.0), Align2::CENTER_CENTER, n.to_string(), text(9.5), ink.gamma_multiply(0.7));
+                focus(ui, r, &resp);
+                if !says(resp, &name, &n.to_string()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { continue; }
+                if one { *now = vec![n]; } else if !on { now.push(n); now.sort(); } else if now.len() > 1 { now.retain(|k| *k != n); }
+            }
+        });
     });
-    if !one { ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if button(ui, "All eight", now.len() < 8).clicked() { *now = gutenberg_core::WEIGHTS.iter().map(|w| w.1).collect(); }
-        if button(ui, "The usual four", *now != [300, 400, 500, 700]).clicked() { *now = vec![300, 400, 500, 700]; }
-    }); }
     if !now.contains(&400) { note(ui, if one { "You still draw the Regular. This weight is made from it." } else { "You still draw the Regular. These weights are made from it." }); }
 }
