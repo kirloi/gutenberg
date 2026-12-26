@@ -147,7 +147,8 @@ impl App {
     /// An empty family, as the settings say a new one should be.
     pub fn new_project(&self) -> Project {
         let s = &self.settings;
-        Project { designer: s.designer.clone(), weights: clean_weights(&s.weights), wanted: s.wanted, ..Project::default() }
+        // A family that is only beginning is kerned by itself, until someone does it better.
+        Project { designer: s.designer.clone(), weights: clean_weights(&s.weights), wanted: s.wanted, kerning: gutenberg_core::Kerning { auto: true, ..Default::default() }, ..Project::default() }
     }
 
     /// Nothing of the family before stays in hand.
@@ -294,8 +295,8 @@ impl App {
         if let (Some(f), true) = (&mut self.family, self.project.kerning != self.built.kerning) {
             // Kerning moves letters and changes none of them.
             self.round += 1;
-            f.kerning = self.project.kerning.clone();
-            self.built.kerning = f.kerning.clone();
+            f.kern_by(&self.project);
+            self.built.kerning = self.project.kerning.clone();
         }
         if self.family.is_none() || self.project != self.built {
             self.round += 1;

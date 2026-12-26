@@ -334,3 +334,43 @@ fn mistakes_are_found_and_put_right() {
         assert!(looks(&p).is_empty(), "{kind:?}: {:?}", looks(&p));
     }
 }
+
+#[test]
+fn pairs_are_kerned_by_themselves_and_give_way_to_a_hand() {
+    let mut p = sample();
+    p.kerning.auto = true;
+    let t = std::time::Instant::now();
+    let f = Family::build(&p).unwrap();
+    println!("all built in {:?}", t.elapsed());
+    let k = |f: &Family, s: &str, w: f64| { let c: Vec<char> = s.chars().collect(); f.kern(c[0], c[1], w) };
+    for s in ["AV", "To", "Ty", "LT", "r.", "Vo", "TA", "PA", "AT", "LY", "Ya", "HH", "nn", "oo", "no", "OO", "HO", "ii", "rn", "f."] { print!("{s} {} ", k(&f, s, 400.0)); }
+    println!("\n{} pairs", f.suggested.pairs.len());
+    for s in ["AV", "To", "Ty", "LT", "r.", "TA", "PA", "AT", "LY", "Ya", "P."] { assert!((-140.0..=-15.0).contains(&k(&f, s, 400.0)), "{s} {}", k(&f, s, 400.0)); }
+    for s in ["HH", "nn", "oo", "no", "on", "HO", "OH", "nh", "II", "il"] { assert_eq!(k(&f, s, 400.0), 0.0, "{s}"); }
+    // Accents go with their letters, other weights with the Regular.
+    assert_eq!(k(&f, "Tó", 400.0), k(&f, "To", 400.0));
+    assert!(k(&f, "AV", 900.0) < k(&f, "AV", 400.0));
+    // A letter that changes takes its pairs along, and comes to the same as from the start.
+    let mut q = p.clone();
+    let wide: Vec<_> = f.drawn[&'V'].iter().map(|c| c.map(|p| gutenberg_core::kurbo::Point::new(p.x * 1.2, p.y))).collect();
+    q.draw('V', &wide);
+    let next = Family::rebuild(&q, Some((&p, &f))).unwrap();
+    assert_eq!(next.kerning, Family::build(&q).unwrap().kerning);
+    assert_ne!(k(&next, "AV", 400.0), k(&f, "AV", 400.0));
+    // Set by hand it stays, zero too, and the other weights go on from what there was.
+    p.kerning.set("AV", 2, 0.0);
+    let mut heavy = p.kerning.clone();
+    f.keep_pair(&mut heavy, "To");
+    heavy.set("To", 7, -12.0);
+    p.kerning = heavy;
+    let g = Family::build(&p).unwrap();
+    assert_eq!([k(&g, "AV", 400.0), k(&g, "To", 900.0), k(&g, "To", 400.0)], [0.0, -12.0, k(&f, "To", 400.0)]);
+    p.kerning.remove("AV");
+    assert_eq!(k(&Family::build(&p).unwrap(), "AV", 400.0), k(&f, "AV", 400.0));
+    // In the file as well, and gone when nobody wants it.
+    p.kerning.auto = false;
+    assert_eq!(k(&Family::build(&p).unwrap(), "AV", 400.0), 0.0);
+    p.kerning.auto = true;
+    p.mono = Some(600.0);
+    assert!(Family::build(&p).unwrap().kerning.find('T', 'a').is_none());
+}

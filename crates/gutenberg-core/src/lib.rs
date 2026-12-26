@@ -10,6 +10,7 @@ pub mod outline;
 pub mod photo;
 pub mod proof;
 pub mod shape;
+pub mod suggest;
 pub mod share;
 pub mod sheet;
 pub mod sketch;

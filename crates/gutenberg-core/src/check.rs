@@ -244,6 +244,7 @@ fn mend(p: &mut Project, f: &Family, find: &Find) {
     match &find.repair {
         Repair::Kern { with, stop, by } => {
             let key = p.kerning.target(c, *with, false);
+            f.keep_pair(&mut p.kerning, &key);
             let now = p.kerning.value(&key, *stop);
             p.kerning.set(&key, *stop, (now + by).round());
             return;

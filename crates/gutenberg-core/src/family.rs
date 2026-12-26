@@ -276,7 +276,7 @@ impl Project {
 }
 
 /// One letter in one weight. The origin is on the baseline, at the left of its space.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shape { pub outline: Outline, pub advance: f64 }
 
 #[derive(Clone, Debug)]
@@ -309,7 +309,8 @@ impl Glyph {
 }
 
 #[derive(Clone, Debug)]
-pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, pub kerning: Kerning, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
+pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, /// What was set by hand, and what is suggested for the rest.
+    pub kerning: Kerning, pub suggested: crate::suggest::Suggested, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
     pub drawn: BTreeMap<char, Outline>,
     /// The weights to make fonts of, by number.
     pub weights: Vec<u16>, pub wanted: Wanted, work: Work,
@@ -452,7 +453,20 @@ impl Family {
         let strokes = [(thin.stem, bars[0]), (1.0, bars[1]), (heavy.stem, bars[2])].map(|(s, b)| (metrics.stem * s).min(b));
         // Those of the family before still count for every letter that is as it was.
         let versions = older.filter(|f| f.kind == project.seen && f.effects == project.effects && f.strokes == strokes).map(|f| f.versions.clone()).unwrap_or_default();
-        Some(Family { kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: project.kerning.clone(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } })
+        let mut family = Family { kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: Kerning::default(), suggested: older.map(|f| f.suggested.clone()).unwrap_or_default(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } };
+        family.kern_by(project);
+        Some(family)
+    }
+
+    /// Takes the project's kerning, with suggestions beside it when it asks for them. Letters of one width have none.
+    pub fn kern_by(&mut self, p: &Project) {
+        if p.kerning.auto && p.mono.is_none() { self.suggested.update(&self.glyphs, &self.metrics); self.kerning = self.suggested.beside(&p.kerning); } else { self.kerning = p.kerning.clone(); }
+    }
+
+    /// Before a pair is changed: what it had, so that every weight goes on from there.
+    pub fn keep_pair(&self, k: &mut Kerning, key: &str) {
+        if !k.auto || k.regular.contains_key(key) || k.by_hand.contains_key(key) { return; }
+        if let Some((l, r)) = crate::kerning::letters(key) { k.regular.insert(key.into(), self.kern(l, r, 400.0)); }
     }
 
     /// The same family in another version.

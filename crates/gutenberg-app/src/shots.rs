@@ -747,6 +747,14 @@ fn pictures() {
         app(&mut h).files.0.send(Ok(crate::platform::Picked { name: "Notebook.jpg".into(), bytes, path: None })).unwrap();
         shot(&mut h, "photo-phone");
     };
+    let suggested = || {
+        let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
+        app(&mut h).project.kerning.auto = true;
+        app(&mut h).project.kerning.set("AV", 2, -90.0);
+        app(&mut h).go(Tab::Kern);
+        app(&mut h).space.go_to('T', 'e');
+        shot(&mut h, "kern-suggested");
+    };
     let shared = || {
         let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
         let p = app(&mut h).new_project();
@@ -866,6 +874,7 @@ fn pictures() {
         s.spawn(whole);
         s.spawn(versions);
         s.spawn(shared);
+        s.spawn(suggested);
         s.spawn(photo);
         s.spawn(checks);
         s.spawn(paper);
@@ -957,4 +966,33 @@ fn a_picture_of_letters_becomes_a_font() {
     assert!(app(&mut h).message.as_ref().unwrap().contains("JPG"));
     send(&mut h, "Broken.jpg", vec![1, 2, 3]);
     assert!(app(&mut h).message.as_ref().unwrap().contains("can’t be read"));
+}
+
+#[test]
+fn suggested_pairs_become_yours_when_pulled() {
+    let mut h = open(quiet(), [1280.0, 2400.0], egui::Theme::Light, true);
+    app(&mut h).go(Tab::Kern);
+    h.run_steps(3);
+    let now = |h: &mut Harness<'static, Option<App>>| app(h).family.as_ref().unwrap().kern('T', 'o', 400.0);
+    assert_eq!(now(&mut h), 0.0);
+    h.get_by_label("Kern every pair").click();
+    h.run_steps(3);
+    let hinted = now(&mut h);
+    assert!(hinted < -20.0 && app(&mut h).project.kerning.pairs().is_empty(), "{hinted}");
+    app(&mut h).space.go_to('T', 'o');
+    h.run_steps(3);
+    // The arrow keys move it from where it was.
+    h.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("kerning")));
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    h.run_steps(3);
+    assert_eq!(now(&mut h), hinted - 10.0);
+    assert_eq!(app(&mut h).project.kerning.pairs().len(), 1);
+    // Taken away, it is what was suggested again.
+    h.get_by_label("Remove To").click();
+    h.run_steps(3);
+    assert_eq!(now(&mut h), hinted);
+    app(&mut h).undo();
+    h.run_steps(3);
+    assert_eq!(now(&mut h), hinted - 10.0);
 }

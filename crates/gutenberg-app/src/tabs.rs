@@ -215,8 +215,9 @@ impl App {
                     let mut v = f.kern(l, r, here);
                     if fader(ui, &format!("{} {}", word(l), word(r)), &signed(v), &mut v, -200.0..=200.0, 0.0, 48.0).changed() { set = Some(v); }
                     let key = kerning.target(l, r, self.only);
+                    let hinted = kerning.auto && f.kerning.regular.get(&key).is_some_and(|v| *v != 0.0) && !kerned_by_hand(&kerning, &key);
                     let hands = kerning.by_hand.get(&key).map_or(0, |h| h.iter().flatten().count());
-                    if !several { note(ui, "Pull the gap, or this."); } else if at == REGULAR {
+                    if hinted { note(ui, "Suggested. Pull it, and it is yours."); } else if !several { note(ui, "Pull the gap, or this."); } else if at == REGULAR {
                         note(ui, &if hands == 0 { "In Regular. The other weights follow it.".to_string() } else { format!("In Regular. The others follow it, except {hands} set by hand.") });
                         if hands > 0 && button(ui, "Let all follow", true).clicked() { kerning.follow(&key, None); }
                     } else if kerning.is_by_hand(&key, at) {
@@ -241,8 +242,12 @@ impl App {
                 note(ui, "Of what Regular has, for every pair. A weight you set yourself stays put.");
             }
 
+            heading(ui, "By itself");
+            toggle(ui, "Kern every pair", if f.glyphs.values().any(|g| !g.built) && self.project.mono.is_some() { "Letters of one width have no kerning." } else { "Gutenberg looks at how letters meet. What you set yourself stays put." }, &mut kerning.auto);
+            if kerning.auto { fader(ui, "How strongly", &percent(kerning.strength), &mut kerning.strength, 0.3..=1.7, 1.0, 36.0); }
+
             let kerned: Vec<String> = kerning.pairs().into_iter().cloned().collect();
-            heading(ui, &if kerned.is_empty() { "Pairs".to_string() } else { format!("Pairs: {}", kerned.len()) });
+            heading(ui, &if kerned.is_empty() { "Pairs".to_string() } else { if kerning.auto { format!("Set by you: {}", kerned.len()) } else { format!("Pairs: {}", kerned.len()) } });
             ui.horizontal(|ui| {
                 let r = ui.add(egui::TextEdit::singleline(&mut self.new_pair).hint_text("AV").font(semi(16.0)).char_limit(2).margin(egui::Margin::symmetric(12, 8)).desired_width(48.0));
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Pair to kern"));
@@ -251,12 +256,18 @@ impl App {
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (button(ui, "Kern this pair", ok).clicked() || enter) && ok { go = Some((c[0], c[1])); }
             });
-            for key in &kerned {
+            // What was suggested most of, first: that is where to look.
+            let mut hinted: Vec<String> = if kerning.auto { f.kerning.regular.keys().filter(|k| !kerned.contains(k)).cloned().collect() } else { vec![] };
+            hinted.sort_by(|a, b| f.kerning.regular[b].abs().total_cmp(&f.kerning.regular[a].abs()).then(a.cmp(b)));
+            let many = hinted.len();
+            for (i, key) in kerned.iter().chain(hinted.iter().take(60)).enumerate() {
+                let mine = i < kerned.len();
+                if i == kerned.len() { heading(ui, &format!("Suggested: {many}")); }
                 let Some((l, r)) = letters(key) else { continue };
                 let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
                 if !ui.is_rect_visible(row) { continue; }
-                let v = kerning.value(key, at);
-                let on = now.is_some_and(|(a, z)| kerning.find(a, z).as_ref() == Some(key));
+                let v = if mine { kerning.value(key, at) } else { f.kerning.value(key, at) };
+                let on = now.is_some_and(|(a, z)| f.kerning.find(a, z).as_ref() == Some(key));
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{key} {v}")));
                 ui.painter().rect_filled(row, crate::theme::ROUND, if on { b.ink } else if resp.hovered() || resp.has_focus() { b.tile_hover } else { b.tile });
                 let ink = if on { b.on_ink } else { b.ink };
@@ -264,10 +275,11 @@ impl App {
                 let mut x = 0.0;
                 for c in [l, r] { if let Some(g) = f.glyphs.get(&c) { let s = f.at(g, here); path.extend((Affine::translate((x, 0.0)) * outline::path(&s.outline)).elements().iter().copied()); x += s.advance + v; } }
                 draw::fill(ui.painter(), row, &(draw::to_screen(vec2(14.0, 32.0), 30.0) * path), ink);
-                ui.painter().text(pos2(row.right() - 44.0, row.center().y), Align2::RIGHT_CENTER, signed(v), semi(14.0), ink);
+                ui.painter().text(pos2(row.right() - if mine { 44.0 } else { 14.0 }, row.center().y), Align2::RIGHT_CENTER, signed(v), semi(14.0), if mine || on { ink } else { b.quiet });
+                if !mine { if resp.clicked() { go = Some((l, r)); } continue; }
                 if kerning.by_hand.contains_key(key) { ui.painter().circle_filled(pos2(row.right() - 38.0, row.center().y - 7.0), 2.5, b.red); }
                 let x = Rect::from_min_max(pos2(row.right() - 36.0, row.top()), row.max);
-                let away = ui.interact(x, egui::Id::unique(("no kern", key)), Sense::click()).on_hover_text("Remove this pair");
+                let away = ui.interact(x, egui::Id::unique(("no kern", key)), Sense::click()).on_hover_text(if kerning.auto { "Back to what is suggested" } else { "Remove this pair" });
                 away.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {key}")));
                 let (c, s) = (x.center(), 4.0);
                 let pen = Stroke::new(1.6, if away.hovered() { b.red } else { ink });
@@ -276,7 +288,8 @@ impl App {
                 if away.clicked() { kerning.remove(key); } else if resp.clicked() { go = Some((l, r)); }
             }
             let rest: Vec<(char, char)> = COMMON.iter().filter_map(|k| letters(k)).filter(|(l, r)| f.glyphs.contains_key(l) && f.glyphs.contains_key(r) && !kerned.contains(&pair(*l, *r))).collect();
-            if !rest.is_empty() {
+            if many > 60 { note(ui, &format!("And {} smaller ones.", many - 60)); }
+            if !rest.is_empty() && !kerning.auto {
                 heading(ui, "Often need it");
                 let across = ((ui.available_width() + 5.0) / 50.0).floor().max(4.0);
                 let w = (ui.available_width() - 5.0 * (across - 1.0)) / across;
@@ -286,8 +299,8 @@ impl App {
             if !phone { note(ui, "Arrows go from gap to gap, up and down through the weights. With Alt they move the pair by 10, with Shift too by 1."); }
             });
         });
+        if let (Some(v), Some((l, r))) = (set, now) { let key = kerning.target(l, r, self.only); f.keep_pair(&mut kerning, &key); kerning.set(&key, at, v); }
         if self.sides { place(ui, "spacing", Rect::from_min_max(side.min + vec2(0.0, 42.0), side.max), |ui| scroll(ui, "spacing", |ui| self.spacing(ui))); }
-        if let (Some(v), Some((l, r))) = (set, now) { let key = kerning.target(l, r, self.only); kerning.set(&key, at, v); }
         self.project.kerning = kerning;
         if let Some((l, r)) = go { self.space.go_to(l, r); self.new_pair.clear(); }
     }
@@ -440,3 +453,5 @@ impl App {
         }
     }
 }
+
+fn kerned_by_hand(k: &gutenberg_core::Kerning, key: &str) -> bool { k.regular.contains_key(key) || k.by_hand.contains_key(key) }

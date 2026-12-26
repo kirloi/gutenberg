@@ -72,6 +72,10 @@ A pull makes a new family in every frame. `rebuild` takes over whatever nothing 
 - `outline.rs` joins a round that comes in many pieces back into one curve per quarter, within 1.75 units, or it would go lumpy.
 - Width uses the same system with the stems held, in steps of 9%, because slanted strokes turn as they widen.
 
+## Suggested kerning
+
+`suggest.rs` measures the white between two letters in rows of 20 units, where white close by counts for more and white farther off than a room inside n counts no more. A pair is moved until it has the white its letters have beside a straight one, some of the way, and never nearer than about three quarters of that room. The four numbers in it were fitted to the kerning of fourteen open families. On the pairs that matter no kerning is 24 units off, this is 14, and the designers are 10 off from their own middle. Inter wasn’t among them, and comes out at AV −64 for its −68, To −73 for −78, LT −88 for −96. Hyphens and colons came out worse than without, so they are left alone. Only what is set by hand is in the project; the rest is worked out again when a letter changes, for its own pairs.
+
 ## Photos
 
 `photo.rs` divides a picture by how bright the paper is around each place, so shade doesn’t count, and finds where ink and paper part best. The edge between them is followed to a part of a pixel. Each edge is then cut in its corners, straight sides are found by their middle, and a side that is nearly level or upright is made so. What is left are curves, with a point wherever they turn, fitted as the pencil’s are. All of it is measured with a letter 700 units tall, so it does the same for a large and a small photo. The test prints the sample, photographs it badly and compares: with letters of 300 pixels an edge is about one unit of 1000 off on the whole. What touches the side of the picture is left out, which takes care of the table under the paper.

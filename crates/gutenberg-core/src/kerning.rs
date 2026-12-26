@@ -21,6 +21,9 @@ pub struct Kerning {
     /// The share of the Regular's value at each end.
     pub thin: f64,
     pub heavy: f64,
+    /// Pairs that weren’t set by hand are kerned too, by how their letters look, this strongly.
+    pub auto: bool,
+    pub strength: f64,
 }
 
 /// Of eight open families, most keep one value for all weights. The two that scale it, Inter and Source Sans, average this.
@@ -28,7 +31,7 @@ pub const THIN: f64 = 0.94;
 pub const HEAVY: f64 = 1.15;
 
 impl Default for Kerning {
-    fn default() -> Self { Kerning { regular: BTreeMap::new(), by_hand: BTreeMap::new(), progressive: true, thin: THIN, heavy: HEAVY } }
+    fn default() -> Self { Kerning { regular: BTreeMap::new(), by_hand: BTreeMap::new(), progressive: true, thin: THIN, heavy: HEAVY, auto: false, strength: 1.0 } }
 }
 
 pub fn pair(l: char, r: char) -> String { [l, r].iter().collect() }
@@ -106,6 +109,8 @@ impl Kerning {
     /// Zero needs saying only where weights differ from it, or where the plain letters say something else.
     fn tidy(&mut self, key: &str) {
         if self.by_hand.get(key).is_some_and(|h| h.iter().all(Option::is_none)) { self.by_hand.remove(key); }
+        // Set to nothing by hand, a pair would otherwise get a suggestion again.
+        if self.auto { return; }
         if self.regular.get(key) == Some(&0.0) && !self.by_hand.contains_key(key) {
             self.regular.remove(key);
             if let Some((l, r)) = letters(key) { if self.find(l, r).is_some() { self.regular.insert(key.into(), 0.0); } }
