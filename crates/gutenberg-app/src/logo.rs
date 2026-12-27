@@ -3,7 +3,7 @@
 
 use crate::app::{percent, scroll, signed, App, Tab};
 use crate::draw;
-use crate::inspect::{version_controls, version_pictures, Here};
+use crate::inspect::{version_controls, version_pictures, Part};
 use crate::parts::*;
 use crate::platform;
 use crate::theme::brand;
@@ -12,7 +12,7 @@ use egui::{vec2, Color32, Rect, Ui};
 use gutenberg_core::effect::KINDS;
 use gutenberg_core::kurbo::{Affine, BezPath, Point, Rect as KRect, Shape as _};
 use gutenberg_core::names::{self, MARK};
-use gutenberg_core::{font, mark, outline, Drawings, Family, Layer, Mode, Motif, Pattern, Project, Wanted};
+use gutenberg_core::{font, mark, outline, Drawings, Family, Layer, Kind, Mode, Motif, Pattern, Project, Wanted};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum File { Svg, Pdf, Png }
@@ -45,7 +45,7 @@ impl App {
         if self.project.mark {
             if self.letter != MARK { self.letter = MARK; self.chosen.clear(); self.editor = None; }
             if !Tab::MARK.contains(&self.tab) && self.loose.is_empty() { self.tab = Tab::Draw; }
-            (self.weight, self.styling, self.checking, self.leaning) = (400.0, false, false, false);
+            (self.weight, self.checking, self.leaning) = (400.0, false, false);
         } else if self.letter == MARK {
             self.letter = if self.project.wanted == Wanted::Capitals { 'H' } else { 'n' };
             self.chosen.clear();
@@ -108,7 +108,7 @@ impl App {
         let (was, bounds) = (first.pattern, outline::bounds(&first.solid()));
         let mut now = was;
         let mut on = was.is_some();
-        let open = fold(ui, "Pattern", "Pattern", Some(&mut on));
+        let open = switched(ui, "Pattern", &mut on);
         if on != was.is_some() { now = on.then_some(self.art.last); }
         if let Some(p) = now.as_mut().filter(|_| open) {
             ui.horizontal(|ui| {
@@ -130,9 +130,10 @@ impl App {
     }
 
     /// What is done to the whole of it.
-    pub fn whole_mark(&mut self, ui: &mut Ui, here: &Here) {
-        if here.phone { self.add_letters(ui); }
-        if fold(ui, "Versions", "Version", None) {
+    pub fn whole_mark(&mut self, ui: &mut Ui, phone: bool) {
+        let (s, t, e) = (self.project.serifs_of(MARK).on, self.project.traps_of(MARK).on, self.project.edges_of(MARK).on);
+        let part = tabs(ui, &mut self.open[1], &[(Part::Version, "Version", self.project.seen != Kind::Plain), (Part::Corners, "Corners", e), (Part::Serifs, "Serifs", s), (Part::Traps, "Ink traps", t)]).unwrap_or(Part::Version);
+        if part == Part::Version {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let w = (ui.available_width() - 20.0) / 6.0;
@@ -141,8 +142,8 @@ impl App {
             version_controls(ui, self.project.seen, &mut self.project.effects);
             if self.family.as_ref().is_some_and(|f| !f.takes(self.project.seen)) { note(ui, "Too many small shapes for this version. Make the patterns larger, or use fewer."); }
         }
-        self.details(ui, MARK);
-        if !here.phone { ui.add_space(4.0); note(ui, "Shift click picks one more. Two or more layers can add, cut or cross into one. Hold Space to see it as it will be."); }
+        self.details(ui, MARK, part);
+        if !phone { ui.add_space(4.0); note(ui, "Shift click picks one more. Two or more layers can add, cut or cross into one. Hold Space to see it as it will be."); }
     }
 
     /// The finished thing, where it stands on the page.

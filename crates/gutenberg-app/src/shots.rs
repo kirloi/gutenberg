@@ -3,12 +3,14 @@
 
 use crate::app::What;
 use crate::app::{App, Tab};
+use crate::inspect::Part;
 use crate::settings::{Over, Pane, Settings};
 use crate::start::Begin;
 use crate::tools::Tool;
 use egui::{pos2, Key, Pos2};
 use egui_kittest::{kittest::Queryable, Harness};
 use gutenberg_core::{kurbo::BezPath, outline, Layer, Mode, Tip, Traps, WEIGHTS};
+use serde_json::{json, Value};
 
 fn open(settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> { open_at(1.0, settings, size, theme, draws) }
 fn open_at(sharp: f32, settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> {
@@ -30,6 +32,8 @@ fn open_at(sharp: f32, settings: Settings, size: [f32; 2], theme: egui::Theme, d
 
 fn app<'a>(h: &'a mut Harness<'static, Option<App>>) -> &'a mut App { h.state_mut().as_mut().unwrap() }
 fn press(h: &mut Harness<'static, Option<App>>, name: &str) { h.get_by_label(name).click(); h.run_steps(3); }
+/// Opens a part of the inspector.
+fn tab(h: &mut Harness<'static, Option<App>>, name: &str) { press(h, &format!("{name} tab")); }
 fn click(h: &mut Harness<'static, Option<App>>, at: Pos2) { h.hover_at(at); h.step(); h.drag_at(at); h.step(); h.drop_at(at); h.run_steps(2); }
 fn pull(h: &mut Harness<'static, Option<App>>, from: Pos2, to: Pos2) {
     h.hover_at(from); h.step(); h.drag_at(from); h.step();
@@ -64,7 +68,7 @@ fn layers(h: &mut Harness<'static, Option<App>>) -> Vec<(String, gutenberg_core:
 fn a_part_changes_in_every_letter_that_has_it() {
     let mut h = boxes(&[(100.0, 0.0, 180.0, 500.0), (300.0, 0.0, 380.0, 500.0)]);
     let ctx = h.ctx.clone();
-    crate::app::shut(&ctx, &["Points", "Corners", "Place", "Space around", "Layers"]);
+    crate::app::shut(&ctx, &["Layers"]);
     app(&mut h).chosen = vec![0];
     h.run_steps(3);
     app(&mut h).put_on = "hm".into();
@@ -174,10 +178,12 @@ fn layers_line_up_and_become_one() {
     h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     h.run_steps(2);
     assert_eq!(app(&mut h).chosen, [0, 1]);
+    tab(&mut h, "Place");
     press(&mut h, "Align middles");
     assert_eq!(layers(&mut h)[1].1.y0, 250.0);
     press(&mut h, "Align right");
     assert_eq!((layers(&mut h)[0].1.x0, layers(&mut h)[1].1.x0), (200.0, 100.0));
+    tab(&mut h, "Shape");
     press(&mut h, "Cut");
     let left = app(&mut h).project.layers[&'n'].clone();
     assert_eq!(left.len(), 1);
@@ -219,6 +225,7 @@ fn corners_turn_round_on_the_page_and_stay_corners() {
     assert_eq!((l.path.as_str(), l.corners.len()), (was.as_str(), 1));
     assert!((l.corners[0].2 - 40.0).abs() < 8.0, "{:?}", l.corners);
     // A picture says what kind of corner, and the finished letter has it.
+    tab(&mut h, "Points");
     press(&mut h, "Scoop");
     assert_eq!(app(&mut h).project.layers[&'n'][0].corners[0].3, outline::Bend::Scoop);
     assert!(app(&mut h).family.as_ref().unwrap().glyphs[&'n'].masters[1].outline[0].len() > 4);
@@ -241,6 +248,7 @@ fn handles_are_pulled_out_go_alone_and_are_worked_out() {
     let (a, b) = (o[0].nodes[(i + 3) % 4].out.unwrap().1, o[0].nodes[i].out.unwrap().0);
     assert!((a.x - 300.0).abs() < 1.0 && (b.x - 300.0).abs() < 1.0 && (a.y + b.y - 1000.0).abs() < 1.0 && (a.y - b.y).abs() > 150.0, "{a:?} {b:?}");
     // Automatic is kept with the layer, and is there again after the file was closed.
+    tab(&mut h, "Points");
     press(&mut h, "Automatic");
     let l = app(&mut h).project.layers[&'n'][0].clone();
     assert_eq!(l.hands, vec![(0, i, gutenberg_core::curve::Hand::Auto)]);
@@ -261,7 +269,7 @@ fn space_and_heights_are_numbers_under_the_letter_and_beside_it() {
     let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
     app(&mut h).go(Tab::Draw);
     app(&mut h).turn_to('n');
-    crate::app::shut(&h.ctx, &["Points", "Corners", "Place", "Space around", "Layers"]);
+    crate::app::shut(&h.ctx, &["Layers"]);
     h.run_steps(3);
     let sides = |h: &mut Harness<'static, Option<App>>| { let s = app(h).family.as_ref().unwrap().glyphs[&'n'].at(400.0); let b = outline::bounds(&s.outline).unwrap(); [b.x0, s.advance, s.advance - b.x1] };
     let area = h.get_by_label("The points of n").rect();
@@ -291,8 +299,9 @@ fn space_and_heights_are_numbers_under_the_letter_and_beside_it() {
 #[test]
 fn a_button_shows_what_it_would_do_and_does_nothing_yet() {
     let mut h = boxes(&[(0.0, 0.0, 300.0, 500.0)]);
-    crate::app::shut(&h.ctx, &["Layer", "Points", "Corners"]);
+    app(&mut h).chosen = vec![0];
     h.run_steps(2);
+    tab(&mut h, "Place");
     let was = app(&mut h).project.clone();
     let at = h.get_by_label("A quarter turn left").rect().center();
     h.hover_at(at);
@@ -410,8 +419,10 @@ fn space_shows_the_letter_alone_and_panels_make_room() {
     h.key_press(Key::Backslash);
     h.run_steps(3);
     // Folded away it stays so, and is remembered.
-    press(&mut h, "Fold Points");
-    assert!(h.query_by_label("Clean up").is_none() && app(&mut h).settings.shut.contains("Points"));
+    tab(&mut h, "Points");
+    assert!(h.query_by_label("Clean up").is_some() && h.query_by_label("Take the drawing apart").is_some());
+    press(&mut h, "Fold Layers");
+    assert!(h.query_by_label("Take the drawing apart").is_none() && app(&mut h).settings.shut.contains("Layers"));
 }
 
 #[test]
@@ -478,12 +489,15 @@ fn a_letter_from_scratch_has_everything() {
     app(&mut h).take_tool(Tool::Oval);
     h.run_steps(2);
     let before = app(&mut h).project.layers[&'n'][0].path.clone();
+    tab(&mut h, "Points");
     press(&mut h, "Curved");
     assert_ne!(app(&mut h).project.layers[&'n'][0].path, before);
     // Ink traps on this letter alone, then on all.
-    crate::app::shut(&h.ctx, &["Layer", "Points", "Place"]);
-    h.run_steps(2);
+    tab(&mut h, "Style");
     press(&mut h, "Ink traps");
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Ink traps").click();
+    h.run_steps(3);
+    press(&mut h, "More");
     let a = app(&mut h);
     assert!(a.project.traps_of('n').on && !a.project.traps.on && !a.project.traps_of('o').on);
     press(&mut h, "Follow curve");
@@ -571,35 +585,49 @@ fn an_empty_family_has_every_page_too() {
     }
 }
 
-/// The app's own icon, and the pictures its installer shows, all from the sample's G.
-/// GUTENBERG_ICONS=packaging cargo test -p gutenberg-app the_icon -- --ignored
+/// The app's own icon, and the pictures its installer shows, from `packaging/logo.svg`.
+/// GUTENBERG_ICONS="$PWD/packaging" cargo test -p gutenberg-app the_icon -- --ignored
 #[test]
 #[ignore = "draws files, only when the icon changes"]
 fn the_icon() {
     use gutenberg_core::kurbo::{Affine, RoundedRect, Shape};
     use tiny_skia::{Color, FillRule, Paint, Pixmap, Transform};
     let folder = std::env::var("GUTENBERG_ICONS").expect("GUTENBERG_ICONS says where to");
-    let mut h = open(quiet(), [800.0, 600.0], egui::Theme::Light, false);
-    let g = outline::path(&app(&mut h).guide.glyphs[&'G'].at(700.0).outline);
+    // Our own drawings are nothing but paths, each with its colour.
+    let read = |svg: &str| -> Vec<(BezPath, Color)> {
+        svg.split("<path ").skip(1).map(|p| {
+            let of = |name: &str| p.split(&format!("{name}=\"")).nth(1).unwrap().split('"').next().unwrap();
+            let c = u32::from_str_radix(&of("fill")[1..], 16).unwrap();
+            (BezPath::from_svg(of(" d")).unwrap(), Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, 255))
+        }).collect()
+    };
+    let logo = read(include_str!("../../../packaging/logo.svg"));
     let fill = |to: &mut Pixmap, p: &BezPath, c: Color| {
         let mut paint = Paint::default();
         paint.set_color(c);
-        to.fill_path(&crate::draw::to_skia(p, 1.0).unwrap(), &paint, FillRule::Winding, Transform::identity(), None);
+        to.fill_path(&crate::draw::to_skia(p, 1.0).unwrap(), &paint, FillRule::EvenOdd, Transform::identity(), None);
     };
-    let red = crate::theme::LIGHT.solid_red;
-    let red = Color::from_rgba8(red.r(), red.g(), red.b(), 255);
-    // A tile in its place, and the letter in the middle of it.
-    let tile = |to: &mut Pixmap, x: f64, y: f64, side: f64| {
-        fill(to, &RoundedRect::new(x, y, x + side, y + side, side * 0.225).to_path(0.01), red);
-        let b = g.bounding_box();
-        let k = side * 0.62 / b.height();
-        fill(to, &(Affine::translate((x + side / 2.0, y + side / 2.0)) * Affine::new([k, 0.0, 0.0, -k, 0.0, 0.0]) * Affine::translate(-b.center().to_vec2()) * g.clone()), Color::WHITE);
+    // Without its white, which on a white page isn't there.
+    let blocks = |to: &mut Pixmap, x: f64, y: f64, side: f64| {
+        let b = logo[1..].iter().map(|k| k.0.bounding_box()).reduce(|a, b| a.union(b)).unwrap();
+        let k = side / b.width().max(b.height());
+        for (p, c) in &logo[1..] { fill(to, &(Affine::translate((x + side / 2.0, y + side / 2.0)) * Affine::scale(k) * Affine::translate(-b.center().to_vec2()) * p.clone()), *c); }
     };
-    let png = |size: u32, margin: f64| { let mut p = Pixmap::new(size, size).unwrap(); let m = size as f64 * margin; tile(&mut p, m, m, size as f64 - m * 2.0); p.encode_png().unwrap() };
-    std::fs::write(format!("{folder}/icon.png"), png(256, 0.0)).unwrap();
-    // On a Mac icons stand in from the edge, all by as much.
-    std::fs::write(format!("{folder}/icon-mac.png"), png(1024, 100.0 / 1024.0)).unwrap();
-    let all: Vec<(u32, Vec<u8>)> = [16, 20, 24, 32, 40, 48, 64, 128, 256].map(|s| (s, png(s, 0.0))).into();
+    // As an icon it goes to the edges, as it is drawn, and brings the white between its blocks along.
+    let tile = |to: &mut Pixmap, x: f64, side: f64| {
+        fill(to, &gutenberg_core::kurbo::Rect::new(x, x, x + side, x + side).to_path(0.1), Color::WHITE);
+        blocks(to, x, x, side);
+    };
+    let png = |size: u32| { let mut p = Pixmap::new(size, size).unwrap(); tile(&mut p, 0.0, size as f64); p.encode_png().unwrap() };
+    std::fs::write(format!("{folder}/icon.png"), png(256)).unwrap();
+    // On a Mac icons stand in from the edge, all by as much, and have round corners.
+    let mut mac = Pixmap::new(1024, 1024).unwrap();
+    tile(&mut mac, 100.0, 824.0);
+    let mut mask = tiny_skia::Mask::new(1024, 1024).unwrap();
+    mask.fill_path(&crate::draw::to_skia(&RoundedRect::new(100.0, 100.0, 924.0, 924.0, 824.0 * 0.225).to_path(0.01), 1.0).unwrap(), FillRule::Winding, true, Transform::identity());
+    mac.apply_mask(&mask);
+    std::fs::write(format!("{folder}/icon-mac.png"), mac.encode_png().unwrap()).unwrap();
+    let all: Vec<(u32, Vec<u8>)> = [16, 20, 24, 32, 40, 48, 64, 128, 256].map(|s| (s, png(s))).into();
     let mut ico = vec![0, 0, 1, 0, all.len() as u8, 0];
     let mut at = 6 + 16 * all.len() as u32;
     for (s, p) in &all {
@@ -610,18 +638,29 @@ fn the_icon() {
     }
     for (_, p) in all { ico.extend(p); }
     std::fs::write(format!("{folder}/icon.ico"), ico).unwrap();
-    // The installer's pages have words over the right of one picture and the left of the other.
-    for (name, w, high, x, y, side) in [("banner", 493u32, 58u32, 441.0, 10.0, 38.0), ("dialog", 493, 312, 42.0, 116.0, 80.0)] {
+    // The installer writes in black over the right of one picture and the left of the other, so there they stay white.
+    // On its first and last page the logo has kirloi's name under it, as in the installers of the other apps.
+    let kirloi = read(include_str!("../../../packaging/kirloi.svg")).remove(0);
+    let name = read(include_str!("../../../packaging/kirloi-name.svg")).remove(0);
+    for (file, w, high) in [("banner", 493u32, 58u32), ("dialog", 493, 312)] {
         let mut p = Pixmap::new(w, high).unwrap();
         p.fill(Color::WHITE);
-        tile(&mut p, x, y, side);
+        if file == "banner" { blocks(&mut p, 441.0, 8.0, 42.0); } else {
+            blocks(&mut p, 30.0, 58.0, 104.0);
+            let y = high as f64;
+            fill(&mut p, &gutenberg_core::kurbo::Rect::new(0.0, y - 84.0, 164.0, y).to_path(0.1), kirloi.1);
+            for (shape, x) in [(&kirloi.0, 29.0), (&name.0, 52.0)] {
+                let b = shape.bounding_box();
+                fill(&mut p, &(Affine::translate((x, y - 50.0)) * Affine::scale(16.0 / b.height()) * Affine::translate((-b.x0, -b.y0)) * shape.clone()), Color::WHITE);
+            }
+        }
         let row = (w * 3).div_ceil(4) * 4;
         let mut out = b"BM".to_vec();
         for v in [54 + row * high, 0, 54, 40, w, high] { out.extend(v.to_le_bytes()); }
         out.extend([1, 0, 24, 0]);
         out.extend([0; 24]);
         for line in p.data().chunks((w * 4) as usize).rev() { let from = out.len(); for q in line.chunks(4) { out.extend([q[2], q[1], q[0]]); } out.resize(from + row as usize, 0); }
-        std::fs::write(format!("{folder}/{name}.bmp"), out).unwrap();
+        std::fs::write(format!("{folder}/{file}.bmp"), out).unwrap();
     }
 }
 
@@ -712,7 +751,7 @@ fn pictures() {
             shot(&mut h, &format!("{name}-{t:?}"));
         }
         app(&mut h).go(Tab::Letters);
-        for p in [Pane::General, Pane::Drawing, Pane::Keys] { app(&mut h).over = Some(Over::Settings(p)); shot(&mut h, &format!("{name}-settings-{p:?}")); }
+        for p in [Pane::General, Pane::Drawing, Pane::Assistants, Pane::Keys] { app(&mut h).over = Some(Over::Settings(p)); shot(&mut h, &format!("{name}-settings-{p:?}")); }
         app(&mut h).over = Some(Over::Family);
         shot(&mut h, &format!("{name}-over-family"));
     };
@@ -761,13 +800,14 @@ fn pictures() {
         shot(&mut h, "kerning");
         app(&mut h).project.serifs.on = true;
         app(&mut h).styling = true;
+        app(&mut h).open[1] = Part::Serifs;
         app(&mut h).go(Tab::Letters);
         shot(&mut h, "style");
         app(&mut h).make_mark("", "Tejo", 800.0, false);
         patterned(&mut h);
         h.run_steps(3);
         app(&mut h).chosen = vec![3];
-        crate::app::shut(&h.ctx.clone(), &["Points", "Corners", "Place"]);
+        app(&mut h).open[0] = Part::Pattern;
         shot(&mut h, "logotype");
     };
     let details = || {
@@ -848,6 +888,7 @@ fn pictures() {
             h.hover_at(pos2(640.0, 880.0));
             shot(&mut h, &format!("handles-even-{name}"));
             press(&mut h, "Pick all");
+            tab(&mut h, "Points");
             press(&mut h, "Automatic");
             h.hover_at(pos2(640.0, 880.0));
             shot(&mut h, &format!("handles-auto-{name}"));
@@ -864,7 +905,8 @@ fn pictures() {
             let mut h = open(quiet(), size, egui::Theme::Light, true);
             app(&mut h).go(Tab::Draw);
             app(&mut h).turn_to('h');
-            crate::app::shut(&h.ctx, &["Points", "Place", "Layers"]);
+            crate::app::shut(&h.ctx, &["Layers"]);
+            app(&mut h).open[0] = Part::Space;
             shot(&mut h, &format!("room-{name}"));
             let m = app(&mut h).family.as_ref().unwrap().metrics;
             app(&mut h).project.set_heights(&m, &gutenberg_core::Metrics { x_height: m.x_height + 70.0, ascender: m.ascender + 40.0, ..m });
@@ -951,6 +993,7 @@ fn pictures() {
         for kind in gutenberg_core::effect::KINDS.into_iter().skip(1) {
             let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
             app(&mut h).project.seen = kind;
+            app(&mut h).open[1] = Part::Version;
             app(&mut h).styling = true;
             app(&mut h).go(Tab::Family);
             shot(&mut h, &format!("version-{}", kind.name()));
@@ -962,6 +1005,7 @@ fn pictures() {
         for (name, edges) in gutenberg_core::details::EDGES.map(|(n, e)| (n, gutenberg_core::Edges { on: true, ..e })) {
             let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, true);
             app(&mut h).project.edges = edges;
+            app(&mut h).open[1] = Part::Corners;
             app(&mut h).styling = true;
             app(&mut h).go(Tab::Family);
             shot(&mut h, &format!("edges-{name}"));
@@ -1287,9 +1331,7 @@ fn a_logotype_from_the_start_window_to_its_files() {
     let before = ink(&mut h);
     app(&mut h).chosen = vec![0];
     h.run_steps(3);
-    let ctx = h.ctx.clone();
-    crate::app::shut(&ctx, &["Points", "Corners", "Place", "Layer"]);
-    h.run_steps(2);
+    tab(&mut h, "Pattern");
     press(&mut h, "Pattern");
     assert_eq!(app(&mut h).project.layers[&MARK][0].pattern, Some(Pattern::default()));
     press(&mut h, "Dots");
@@ -1383,6 +1425,65 @@ fn a_logotype_at_any_size_with_everything_on() {
     }
 }
 
+/// The inspector shows one part at a time, and turns to what was taken in hand.
+#[test]
+fn the_inspector_shows_one_part_at_a_time() {
+    for size in [[1280.0, 900.0], [390.0, 780.0]] {
+        let mut h = logo(size, egui::Theme::Light, "Rio", false);
+        assert!(h.query_by_label("Version tab").is_some() && h.query_by_label("Shape tab").is_none());
+        for t in ["Corners", "Serifs", "Ink traps", "Version"] { tab(&mut h, t); }
+        app(&mut h).chosen = vec![0];
+        h.run_steps(3);
+        assert!(h.query_by_label("Version tab").is_none());
+        for t in ["Points", "Place", "Pattern", "Shape"] { tab(&mut h, t); }
+        // It stays where someone turns it, until something else is in hand.
+        press(&mut h, "Logotype");
+        assert!(h.query_by_label("Version tab").is_some());
+        app(&mut h).chosen.clear();
+        h.run_steps(3);
+        press(&mut h, "Layer");
+        assert!(h.query_by_label_contains("Pick a layer first").is_some());
+        // In a font, with and without a layer in hand and in every weight.
+        app(&mut h).sample();
+        h.run_steps(3);
+        app(&mut h).go(Tab::Draw);
+        h.run_steps(3);
+        for t in ["Points", "Place", "Space", "Style"] { tab(&mut h, t); }
+        for d in ["Serifs", "Ink traps"] { h.get_by_role_and_label(egui::accesskit::Role::Button, d).click(); h.run_steps(3); assert!(h.query_by_role_and_label(egui::accesskit::Role::CheckBox, d).is_some()); }
+        press(&mut h, "Every letter");
+        for t in ["Shape", "Version", "Corners", "Serifs", "Ink traps"] { tab(&mut h, t); }
+        press(&mut h, "This letter");
+        for w in [900.0, 300.0] { app(&mut h).weight = w; h.run_steps(3); assert!(h.query_by_label("Points tab").is_none() && h.query_by_label("Style tab").is_some()); }
+    }
+}
+
+/// Serifs go on whatever letter a logotype has, wherever it stands, and say so when there is no place for one.
+#[test]
+fn serifs_on_a_logotype() {
+    let mut none = String::new();
+    for c in "ABCDEFGHIJKLMNPQRTUVWXYZabdfhiklmnpqruvwxyz147".chars() {
+        let mut h = logo([1280.0, 900.0], egui::Theme::Light, &c.to_string(), false);
+        let before = ink(&mut h);
+        app(&mut h).project.serifs.on = true;
+        h.run_steps(2);
+        let with = ink(&mut h);
+        if with > before + 500.0 {
+            // Moved off the lines and made smaller it keeps them.
+            let l = &mut app(&mut h).project.layers.get_mut(&MARK).unwrap()[0];
+            let o = outline::map(&l.outline(), |p| (p.x * 0.8 + 37.0, p.y * 0.8 + 111.0).into());
+            l.set(&o);
+            h.run_steps(2);
+            assert!(ink(&mut h) > before * 0.64 + 300.0, "{c} lost them when it was moved");
+        } else { none.push(c); }
+    }
+    assert_eq!(none, "CQ", "these have none");
+    let mut h = logo([1280.0, 900.0], egui::Theme::Light, "O", false);
+    app(&mut h).project.serifs.on = true;
+    h.run_steps(3);
+    tab(&mut h, "Serifs");
+    assert!(h.query_by_label_contains("No serif has a place here").is_some());
+}
+
 /// GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app logotypes -- --ignored
 #[test]
 #[ignore = "takes pictures of logotypes, for a person to look at"]
@@ -1396,6 +1497,22 @@ fn logotypes() {
         p.data_mut().copy_from_slice(&i);
         p.save_png(format!("{folder}/logo-{name}.png")).unwrap();
     };
+    // Every part of the inspector, one beside the other.
+    for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+        let mut h = logo([1280.0, 760.0], theme, "Rio", true);
+        patterned(&mut h);
+        app(&mut h).project.serifs.on = true;
+        app(&mut h).project.traps.on = true;
+        for p in [Part::Version, Part::Corners, Part::Serifs, Part::Traps] { app(&mut h).open[1] = p; shot(&mut h, &format!("part-{name}-{p:?}")); }
+        app(&mut h).chosen = vec![0];
+        for p in [Part::Layer, Part::Points, Part::Place, Part::Pattern] { app(&mut h).open[0] = p; shot(&mut h, &format!("part-{name}-{p:?}")); }
+        app(&mut h).sample();
+        h.run_steps(2);
+        app(&mut h).go(Tab::Draw);
+        for p in [Part::Points, Part::Space, Part::Style] { app(&mut h).open[0] = p; shot(&mut h, &format!("part-{name}-font-{p:?}")); }
+        app(&mut h).styling = true;
+        for p in [Part::Shape, Part::Traps] { app(&mut h).open[1] = p; shot(&mut h, &format!("part-{name}-every-{p:?}")); }
+    }
     let mut h = open(Settings::default(), [1280.0, 800.0], egui::Theme::Light, true);
     shot(&mut h, "start");
     app(&mut h).start.as_mut().unwrap().step = crate::start::LOGO;
@@ -1406,8 +1523,7 @@ fn logotypes() {
     patterned(&mut h);
     shot(&mut h, "patterns");
     app(&mut h).chosen = vec![3];
-    let ctx = h.ctx.clone();
-    crate::app::shut(&ctx, &["Points", "Corners", "Place"]);
+    app(&mut h).open[0] = Part::Pattern;
     shot(&mut h, "one-in-hand");
     app(&mut h).chosen = vec![2, 3];
     shot(&mut h, "two-in-hand");
@@ -1417,6 +1533,13 @@ fn logotypes() {
     app(&mut h).project.seen = gutenberg_core::Kind::Plain;
     app(&mut h).go(Tab::Export);
     shot(&mut h, "export");
+    for (i, words) in ["GMR", "Hamburg", "vwxyk", "EFTLZ", "Tejo"].into_iter().enumerate() {
+        let mut h = logo([1280.0, 700.0], egui::Theme::Light, words, true);
+        app(&mut h).project.serifs = gutenberg_core::Serifs { on: true, ..gutenberg_core::details::SERIFS[i % 2].1 };
+        app(&mut h).project.traps.on = i == 0;
+        if i == 4 { patterned(&mut h); }
+        shot(&mut h, &format!("serifs-{words}"));
+    }
     let mut h = logo([1280.0, 900.0], egui::Theme::Dark, "G", true);
     app(&mut h).project.layers.get_mut(&MARK).unwrap()[0].pattern = Some(Pattern { of: Motif::Checks, angle: 45.0, step: 60.0, edge: 14.0, ..Pattern::default() });
     app(&mut h).chosen = vec![0];
@@ -1424,4 +1547,167 @@ fn logotypes() {
     let mut h = logo([390.0, 780.0], egui::Theme::Light, "Rio", true);
     patterned(&mut h);
     shot(&mut h, "phone");
+}
+
+/// Where tests write: with what is built, so that it goes when that does.
+fn written(name: &str) -> std::path::PathBuf {
+    let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-files");
+    std::fs::create_dir_all(&at).unwrap();
+    at.canonicalize().unwrap().join(name)
+}
+
+/// The app with its door open, and word of it in a file of its own.
+fn with_door(mark: bool, name: &str) -> (Harness<'static, Option<App>>, std::path::PathBuf) {
+    let at = written(&format!("{}-{name}.json", std::process::id()));
+    let mut h = if mark { logo([1280.0, 900.0], egui::Theme::Light, "Rio", false) } else { open(quiet(), [1280.0, 900.0], egui::Theme::Light, false) };
+    app(&mut h).word = Some(at.clone());
+    app(&mut h).settings.assistants = true;
+    h.run_steps(2);
+    (h, at)
+}
+
+/// Says these to the protocol, as an assistant does, while the window goes on.
+fn talk(h: &mut Harness<'static, Option<App>>, word: &std::path::Path, all: &[Value]) -> Vec<Value> {
+    let said: String = all.iter().map(|m| format!("{m}\n")).collect();
+    let word = word.to_path_buf();
+    let t = std::thread::spawn(move || { let mut out = vec![]; crate::mcp::serve(said.as_bytes(), &mut out, &word).unwrap(); String::from_utf8(out).unwrap() });
+    let since = std::time::Instant::now();
+    while !t.is_finished() { h.step(); std::thread::sleep(std::time::Duration::from_millis(2)); assert!(since.elapsed().as_secs() < 60, "nobody answers"); }
+    t.join().unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+fn call(tool: &str, with: Value) -> Value { json!({ "jsonrpc": "2.0", "id": tool, "method": "tools/call", "params": { "name": tool, "arguments": with } }) }
+
+#[test]
+fn an_assistant_works_in_the_window() {
+    let (mut h, word) = with_door(true, "works");
+    let steps = app(&mut h).past.len();
+    let a = talk(&mut h, &word, &[
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "Tester", "version": "1" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        call("get_project", json!({})),
+        call("set_style", json!({ "serifs": { "on": true, "length": 60 } })),
+        call("change_layer", json!({ "layer": 0, "pattern": { "of": "Dots", "step": 40 } })),
+        call("see", json!({ "width": 300 })),
+        call("change_layer", json!({ "layer": 99 })),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "nonsense" }),
+    ]);
+    assert_eq!(a.len(), 8, "what isn't asked isn't answered");
+    assert_eq!(a[0]["result"]["protocolVersion"], "2025-06-18");
+    assert!(a[1]["result"]["tools"].as_array().unwrap().len() > 15);
+    assert!(a[2]["result"]["content"][0]["text"].as_str().unwrap().contains("\"logotype\""));
+    assert_eq!(a[5]["result"]["content"][0]["mimeType"], "image/png");
+    assert!(a[5]["result"]["content"][0]["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
+    assert_eq!(a[6]["result"]["isError"], true);
+    assert_eq!(a[7]["error"]["code"], -32601);
+    let p = app(&mut h).project.clone();
+    assert!(p.serifs.on && p.serifs.length == 60.0);
+    assert_eq!(p.layers[&MARK][0].pattern.unwrap().step, 40.0);
+    // Each is a step of its own, and the person takes them back like any other.
+    assert_eq!(app(&mut h).past.len(), steps + 2);
+    app(&mut h).undo();
+    assert!(app(&mut h).project.serifs.on && app(&mut h).project.layers[&MARK][0].pattern.is_none());
+    assert_eq!(app(&mut h).door.as_ref().unwrap().who().as_deref(), Some("Tester"));
+}
+
+#[test]
+fn the_door_is_only_for_who_has_the_key() {
+    use std::io::{Read, Write};
+    let (mut h, word) = with_door(true, "key");
+    let w: Value = serde_json::from_str(&std::fs::read_to_string(&word).unwrap()).unwrap();
+    let port = w["port"].as_u64().unwrap() as u16;
+    let before = app(&mut h).project.clone();
+    let ask = json!({ "who": "x", "tool": "remove_layer", "with": { "layer": 0 } });
+    for first in ["0".repeat(64), "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 200\r\n\r\n".into()] {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let _ = write!(s, "{first}\n{ask}\n");
+        let mut back = vec![];
+        let _ = s.read_to_end(&mut back);
+        assert!(back.is_empty());
+        h.run_steps(3);
+    }
+    assert!(app(&mut h).project == before);
+    // Turned off, there is no door and no word of one.
+    app(&mut h).settings.assistants = false;
+    h.run_steps(2);
+    assert_eq!(std::fs::read_to_string(&word).unwrap(), "");
+    let a = talk(&mut h, &word, &[call("get_project", json!({}))]);
+    assert_eq!(a[0]["result"]["isError"], true);
+    assert!(a[0]["result"]["content"][0]["text"].as_str().unwrap().contains("Settings"));
+}
+
+#[test]
+fn an_assistant_draws_a_font() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    fn hand(h: &mut Harness<'static, Option<App>>, tool: &str, with: Value) -> Result<Value, String> { let a = app(h).hand(tool, &with); h.run_steps(2); a }
+    let h = &mut h;
+    hand(h, "new_project", json!({ "kind": "font", "name": "Made Up" })).unwrap();
+    assert_eq!(hand(h, "get_project", json!({})).unwrap()["letters"], json!([]));
+    hand(h, "set_drawing", json!({ "letter": "l", "path": "M80 0H160V700H80Z" })).unwrap();
+    hand(h, "add_layer", json!({ "letter": "o", "path": "M80 260C80 110 160 0 290 0C420 0 500 110 500 260C500 410 420 520 290 520C160 520 80 410 80 260Z" })).unwrap();
+    hand(h, "add_layer", json!({ "letter": "o", "mode": "Cut", "path": "M160 260C160 370 210 440 290 440C370 440 420 370 420 260C420 150 370 80 290 80C210 80 160 150 160 260Z" })).unwrap();
+    let p = hand(h, "get_project", json!({})).unwrap();
+    assert_eq!((&p["name"], &p["letters"]), (&json!("Made Up"), &json!(["l", "o"])));
+    let o = hand(h, "get_letter", json!({ "letter": "o", "outline": true })).unwrap();
+    assert_eq!(o["layers"].as_array().unwrap().len(), 2);
+    assert!(o["outline"].as_str().unwrap().matches('M').count() == 2);
+    // A stroke, moved: only what is given changes.
+    let l = hand(h, "add_layer", json!({ "letter": "i", "path": "M100 0V500", "line": { "width": 80 } })).unwrap();
+    assert_eq!(l["size"]["left"], 60.0);
+    let l = hand(h, "change_layer", json!({ "letter": "i", "layer": 0, "move": [20, 0] })).unwrap();
+    assert_eq!((&l["size"]["left"], &l["line"]["width"]), (&json!(80.0), &json!(80.0)));
+    hand(h, "set_kerning", json!({ "left": "l", "right": "o", "value": -30 })).unwrap();
+    assert_eq!(app(h).project.kerning.regular["lo"], -30.0);
+    hand(h, "set_style", json!({ "letter": "l", "serifs": { "on": true } })).unwrap();
+    assert!(app(h).project.serifs_of('l').on && !app(h).project.serifs_of('o').on);
+    hand(h, "change_family", json!({ "weights": [400, 700], "italic": { "on": true } })).unwrap();
+    assert!(app(h).project.italic.on && app(h).project.italic.angle == 9.0 && app(h).project.weights == [400, 700]);
+    hand(h, "undo", json!({})).unwrap();
+    assert!(!app(h).project.italic.on);
+    hand(h, "redo", json!({})).unwrap();
+    assert!(app(h).project.italic.on);
+    hand(h, "see", json!({ "text": "lo" })).unwrap();
+    hand(h, "show", json!({ "page": "Kerning" })).unwrap();
+    assert!(app(h).tab == Tab::Kern);
+    // What is wrong changes nothing, and says why.
+    let before = app(h).project.clone();
+    for (tool, with, why) in [
+        ("set_style", json!({ "serifs": { "length": 9000 } }), "from 0 to 150"),
+        ("set_style", json!({ "serif": {} }), "has no"),
+        ("add_layer", json!({ "letter": "l", "path": "hello" }), "can’t be read"),
+        ("add_layer", json!({ "letter": "l", "path": "M0 0H9e9V10Z" }), "too far"),
+        ("add_layer", json!({ "letter": "l", "path": "M0 0H9V10Z", "pattern": { "of": "Dots" } }), "only for logotypes"),
+        ("add_layer", json!({ "letter": "lo ve", "path": "M0 0H9V10Z" }), "one letter"),
+        ("remove_layer", json!({ "letter": "l", "layer": 0 }), "no layers"),
+        ("add_letters", json!({ "text": "x" }), "only for a logotype"),
+        ("export", json!({ "folder": "here", "format": "ttf" }), "whole path"),
+        ("set_drawing", json!({ "letter": "l" }), "path is missing"),
+    ] {
+        let e = hand(h, tool, with).unwrap_err();
+        assert!(e.contains(why), "{tool}: {e}");
+        assert!(app(h).project == before, "{tool} changed something");
+    }
+    // Files are new or not at all.
+    let to = written(&format!("{}-files", std::process::id()));
+    for f in ["ttf", "gutenberg"] {
+        let a = hand(h, "export", json!({ "folder": to, "format": f })).unwrap();
+        let at = a["saved"][0]["file"].as_str().unwrap().to_string();
+        let was = std::fs::read(&at).unwrap();
+        assert!(!was.is_empty());
+        assert!(hand(h, "export", json!({ "folder": to, "format": f })).unwrap_err().contains("already"));
+        assert_eq!(std::fs::read(&at).unwrap(), was);
+    }
+}
+
+/// For the real program at the other end: GUTENBERG_DOOR=file cargo test -p gutenberg-app a_door_to_try -- --ignored
+#[test]
+#[ignore]
+fn a_door_to_try() {
+    let (mut h, word) = with_door(true, "unused");
+    let to = std::path::PathBuf::from(std::env::var("GUTENBERG_DOOR").unwrap());
+    app(&mut h).door = None;
+    app(&mut h).word = Some(to);
+    let _ = word;
+    let since = std::time::Instant::now();
+    while since.elapsed().as_secs() < 20 { h.step(); std::thread::sleep(std::time::Duration::from_millis(5)); }
 }

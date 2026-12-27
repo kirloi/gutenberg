@@ -339,6 +339,66 @@ pub fn fold(ui: &mut Ui, key: &str, title: &str, on: Option<&mut bool>) -> bool 
     show
 }
 
+/// The parts of a panel, one at a time. A dot says that something is turned on in one that isn't shown.
+/// Gives back the one to show: the first, when the one that was open isn't there now, which is then remembered.
+pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, all: &[(T, &str, bool)]) -> Option<T> {
+    let b = brand(ui);
+    let at = all.iter().find(|k| k.0 == *now).or(all.first())?.0;
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, b.tile_hover));
+    // Each as wide as its word, and what is left between them.
+    let wide: Vec<f32> = all.iter().map(|k| ui.painter().layout_no_wrap(k.1.to_string(), semi(12.5), b.ink).size().x).collect();
+    let gap = if all.len() > 1 { ((r.width() - wide.iter().sum::<f32>()) / (all.len() - 1) as f32).clamp(4.0, 20.0) } else { 0.0 };
+    let mut x = r.left();
+    let mut to = None;
+    for ((v, name, on), w) in all.iter().zip(wide) {
+        let here = Rect::from_min_max(pos2(x, r.top()), pos2(x + w, r.bottom()));
+        let resp = ui.interact(here.expand2(vec2(gap / 2.0, 0.0)), egui::Id::unique(("tab", *name)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let open = *v == at;
+        resp.widget_info(|| WidgetInfo::selected(Role::Tab, true, open, format!("{name} tab")));
+        ui.painter().text(here.center(), Align2::CENTER_CENTER, *name, if open { semi(12.5) } else { text(12.5) }, if open || resp.hovered() { b.ink } else { b.quiet });
+        if open { ui.painter().rect_filled(Rect::from_min_max(pos2(here.left(), r.bottom() - 2.0), here.max), 1.0, b.red); }
+        if *on { ui.painter().circle_filled(pos2(here.right() + 3.0, r.center().y - 6.0), 2.0, b.red); }
+        focus(ui, here, &resp);
+        if resp.clicked() { to = Some(*v); }
+        x += w + gap;
+    }
+    ui.add_space(4.0);
+    if let Some(v) = to { *now = v; }
+    Some(to.unwrap_or(at))
+}
+
+/// The name of what a tab shows, with the switch that turns it on. Says whether it is.
+pub fn switched(ui: &mut Ui, title: &str, on: &mut bool) -> bool {
+    let b = brand(ui);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() { *on = !*on; }
+    resp.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *on, title));
+    ui.painter().text(r.left_center(), Align2::LEFT_CENTER, title, semi(13.0), b.ink);
+    switch(ui, r.right_center(), resp.id, *on);
+    focus(ui, r, &resp);
+    *on
+}
+
+/// The finer numbers of something, put away until they are asked for.
+pub fn more(ui: &mut Ui, key: &str) -> bool {
+    let b = brand(ui);
+    let key = format!("more {key}");
+    // Kept with what is folded, only the other way round: what is in the list is open.
+    let mut all = Shut::get(ui.ctx());
+    let open = all.0.contains(&key);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, "More"));
+    let ink = if resp.hovered() { b.ink } else { b.quiet };
+    draw::icon(ui.painter(), pos2(r.left() + 5.0, r.center().y), 11.0, if open { Icon::Open } else { Icon::Shut }, ink);
+    ui.painter().text(pos2(r.left() + 17.0, r.center().y), Align2::LEFT_CENTER, if open { "Less" } else { "More" }, medium(12.5), ink);
+    focus(ui, r, &resp);
+    if resp.clicked() { if open { all.0.remove(&key); } else { all.0.insert(key); } all.put(ui.ctx()); return !open; }
+    open
+}
+
 /// A few options as pictures in a row; says which one the pointer is on.
 pub fn pick<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, all: &[(T, Icon, &str, &str)]) -> Option<T> {
     let mut hot = None;

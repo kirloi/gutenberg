@@ -164,3 +164,18 @@ fn speed() {
         }
     }
 }
+
+/// The first logotypes were saved without the letter of each layer. Opened now, an n has the serifs of an n: at the
+/// head only on the left, where any other shape would have two.
+#[test]
+fn serifs_on_a_logotype_from_before() {
+    let mut p = begun("n");
+    p.serifs.on = true;
+    let as_n = made(&p);
+    for l in p.layers.get_mut(&MARK).unwrap() { l.letter = None; }
+    let text = p.save();
+    assert!(!text.contains("\"letter\""));
+    assert_eq!(made(&Project::open(&text).unwrap()), as_n);
+    p.serifs.on = false;
+    assert!(made(&p) != as_n);
+}

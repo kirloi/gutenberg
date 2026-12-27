@@ -55,7 +55,7 @@ impl App {
         if !phone { place(ui, "font", side, |ui| {
             let mut now = if self.checking { 2 } else { self.styling as u8 };
             if choice(ui, &mut now, &[(0, "Family"), (1, "Every letter"), (2, "Check")]) { self.checking = now == 2; self.styling = now == 1; }
-            scroll(ui, "font", |ui| if self.checking { self.check_panel(ui) } else if self.styling { self.style(ui) } else { self.font_card(ui); self.how_to(ui); });
+            scroll(ui, "font", |ui| if self.checking { self.check_panel(ui) } else if self.styling { self.style(ui, false) } else { self.font_card(ui); self.how_to(ui); });
         }); }
         if let Some((c, twice)) = picked {
             if c != self.letter { self.chosen.clear(); }
@@ -364,7 +364,7 @@ impl App {
 
     fn family_panel(&mut self, ui: &mut Ui, side: Rect) {
         place(ui, "family", side, |ui| { choice(ui, &mut self.styling, &[(false, "Family"), (true, "Every letter")]); scroll(ui, "family", |ui| {
-            if self.styling { return self.style(ui); }
+            if self.styling { return self.style(ui, false); }
             field(ui, "Words to look at", &mut self.words, "Hamburgo");
             self.italics(ui);
             // Only the ends that the chosen weights lean on.

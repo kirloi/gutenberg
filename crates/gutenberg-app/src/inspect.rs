@@ -55,7 +55,7 @@ fn edge_pictures() -> &'static [BezPath] {
 
 const BENDS: [(Bend, Icon, &str, &str); 4] = [(Bend::Round, Icon::BendRound, "Round", "From one side into the other"), (Bend::Straight, Icon::BendStraight, "Bevel", "Straight across"), (Bend::Scoop, Icon::BendScoop, "Scoop", "A round that goes in"), (Bend::Notch, Icon::BendNotch, "Notch", "A square step in")];
 
-fn edge_controls(ui: &mut Ui, e: &mut Edges) {
+fn edge_controls(ui: &mut Ui, e: &mut Edges, family: bool) {
     for (row, pictures) in EDGES.chunks(6).zip(edge_pictures().chunks(6)) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -68,10 +68,11 @@ fn edge_controls(ui: &mut Ui, e: &mut Edges) {
     }
     fader(ui, "Size", &whole(e.size), &mut e.size, 0.0..=200.0, 26.0, H).on_hover_text("Two on one stroke share it: pulled all the way, strokes end in half a circle.");
     fader(ui, "In the joins", &whole(e.inside), &mut e.inside, 0.0..=120.0, 0.0, H).on_hover_text("Where two strokes meet and the white has the corner.");
-    fader(ui, "Follows weight", &percent(e.grows), &mut e.grows, 0.0..=1.0, 0.5, H);
+    if family { fader(ui, "Follows weight", &percent(e.grows), &mut e.grows, 0.0..=1.0, 0.5, H); }
 }
 
-fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
+/// `family`: there are weights for it to follow.
+fn serif_controls(ui: &mut Ui, s: &mut Serifs, family: bool) {
     for (row, pictures) in SERIFS.chunks(6).zip(serif_pictures().chunks(6)) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -84,10 +85,11 @@ fn serif_controls(ui: &mut Ui, s: &mut Serifs) {
     }
     let home = SERIFS.iter().map(|k| k.1).min_by(|a, b| { let d = |k: &Serifs| (k.thickness - s.thickness).abs() + (k.bracket - s.bracket).abs(); d(a).total_cmp(&d(b)) }).unwrap();
     fader(ui, "Length", &whole(s.length), &mut s.length, 0.0..=150.0, home.length, H);
+    if !more(ui, "serifs") { return; }
     fader(ui, "Thickness", &whole(s.thickness), &mut s.thickness, 4.0..=140.0, home.thickness, H);
     fader(ui, "Bracket", &whole(s.bracket), &mut s.bracket, 0.0..=260.0, home.bracket, H);
     fader(ui, "Curve", &percent(s.curve), &mut s.curve, 0.0..=1.0, home.curve, H);
-    fader(ui, "Follows weight", &percent(s.grows), &mut s.grows, 0.0..=1.0, home.grows, H);
+    if family { fader(ui, "Follows weight", &percent(s.grows), &mut s.grows, 0.0..=1.0, home.grows, H); }
 }
 
 /// A stem with a foot, in each version.
@@ -121,6 +123,7 @@ pub fn version_controls(ui: &mut Ui, kind: Kind, e: &mut Effects) {
 fn trap_controls(ui: &mut Ui, t: &mut Traps) {
     fader(ui, "Width", &whole(t.width), &mut t.width, 6.0..=80.0, 26.0, H).on_hover_text("The same in every weight from Regular up.");
     fader(ui, "Depth", &whole(t.depth), &mut t.depth, 10.0..=200.0, 70.0, H);
+    if !more(ui, "traps") { return; }
 
     heading(ui, "Path");
     let mut bent = t.bend != 0.0;
@@ -146,6 +149,11 @@ fn trap_controls(ui: &mut Ui, t: &mut Traps) {
     choice(ui, &mut t.slanted, &[(true, "All joins"), (false, "Only on curves")]);
 }
 
+/// What the inspector shows, one at a time.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Part { Layer, Points, Place, Pattern, Space, Style, Shape, Version, Corners, Serifs, Traps }
+impl Part { pub const FIRST: [Part; 3] = [Part::Layer, Part::Shape, Part::Corners]; }
+
 impl App {
     /// What the letter's layers in hand cover, with these points.
     fn covers(&self, e: &Editor) -> Outline {
@@ -158,17 +166,33 @@ impl App {
         // The bar to scroll by lies in the margin, beside what is there and not over it.
         place(ui, "letter", Rect::from_min_max(side.min, side.max + egui::vec2(13.0, 0.0)), |ui| scroll(ui, "letter", |ui| {
             ui.set_max_width(side.width());
-            if !self.project.mark { choice(ui, &mut self.styling, &[(false, "This letter"), (true, "Every letter")]); }
-            if self.styling { return self.style(ui); }
-            self.this_letter(ui, here, editor, &mut said);
+            if self.project.mark {
+                // It turns to what was just taken in hand, and to the whole when nothing is.
+                let held = !self.chosen.is_empty();
+                if self.held != Some(held) { self.held = Some(held); self.styling = !held; }
+                choice(ui, &mut self.styling, &[(false, "Layer"), (true, "Logotype")]);
+            } else { choice(ui, &mut self.styling, &[(false, "This letter"), (true, "Every letter")]); }
+            let all = self.styling;
+            if all { self.style(ui, here.phone); } else { self.this_letter(ui, here, editor, &mut said); }
+            // On a phone there is no panel at the left for these.
+            if here.phone && (self.project.mark || !all) { if !self.project.mark { self.check_letter(ui); } self.phone_layers(ui, &mut said); if self.project.mark { self.add_letters(ui); } }
         }));
         said
     }
 
+    fn phone_layers(&mut self, ui: &mut Ui, said: &mut Said) {
+        if !fold(ui, "Layers", "Layers", None) { return; }
+        let c = self.letter;
+        let was = (self.chosen.clone(), self.project.layers.get(&c).cloned());
+        self.layer_actions(ui);
+        said.deed |= was.0 != self.chosen || was.1.as_ref() != self.project.layers.get(&c);
+        self.layer_list(ui);
+    }
+
     fn this_letter(&mut self, ui: &mut Ui, here: &Here, editor: &mut Option<Editor>, said: &mut Said) {
         let c = self.letter;
-        self.check_letter(ui);
-        if here.phone && fold(ui, "Layers", "Layers", None) { let was = self.chosen.clone(); let old = self.project.layers.get(&c).cloned(); self.layer_actions(ui); said.deed |= was != self.chosen || old.as_ref() != self.project.layers.get(&c); self.layer_list(ui); }
+        // On a phone it comes last, or it would push the parts off the screen.
+        if !here.phone { self.check_letter(ui); }
         if here.built {
             let base = names::under(c);
             note(ui, "Made from its letter and its accent. Change those, or draw it.");
@@ -182,11 +206,22 @@ impl App {
         // The one thing to do, and the one the pointer is on.
         let (mut go, mut hot): (Option<Do>, Option<Do>) = (None, None);
         let mut trial: Option<Outline> = None;
+        // Only what there is something to do with now.
+        let mark = self.project.mark;
+        let drawn = here.end == Some(1) && editor.as_ref().is_some_and(|e| !e.outline.is_empty());
+        let filled = self.chosen.iter().any(|&i| self.project.layers.get(&c).and_then(|l| l.get(i)).is_some_and(|l| l.pattern.is_some()));
+        let all: Vec<(Part, &str, bool)> = [
+            (!self.chosen.is_empty(), (Part::Layer, "Shape", false)), (drawn, (Part::Points, "Points", false)), (drawn, (Part::Place, "Place", false)),
+            (mark && !self.chosen.is_empty(), (Part::Pattern, "Pattern", filled)), (!mark && here.end == Some(1), (Part::Space, "Space", false)),
+            (!mark, (Part::Style, "Style", self.project.own.contains_key(&c) || self.project.without.contains_key(&c))),
+        ].into_iter().filter(|k| k.0).map(|k| k.1).collect();
+        let part = tabs(ui, &mut self.open[0], &all);
+        if part.is_none() { note(ui, "Pick a layer first, on the page or in the list."); }
         let mut hit = |r: egui::Response, d: Do| { if r.hovered() { hot = Some(d); } if r.clicked() { go = Some(d); } };
-        if !self.chosen.is_empty() { trial = self.layer_part(ui, here, said); }
-        if !self.chosen.is_empty() && self.project.mark { self.pattern_part(ui); }
+        if part == Some(Part::Layer) { trial = self.layer_part(ui, here, said); }
+        if part == Some(Part::Pattern) { self.pattern_part(ui); }
         if let (Some(e), Some(1)) = (editor.as_mut().filter(|e| !e.outline.is_empty()), here.end) {
-            if fold(ui, "Points", "Points", None) {
+            if part == Some(Part::Points) {
                 let some = e.any_picked();
                 let (kind, curves, lines) = (e.kind(), e.all_curves(), e.all_lines());
                 let mut every = false;
@@ -219,7 +254,8 @@ impl App {
                 }
                 if !some { note(ui, "Pick points on the page first, by a click or with a frame around them."); }
             }
-            if e.corners() > 0 && fold(ui, "Corners", "Corners", None) {
+            if e.corners() > 0 && part == Some(Part::Points) {
+                heading(ui, "Corners");
                 let mut soft = e.soft();
                 if fader(ui, "Roundness", &whole(soft), &mut soft, 0.0..=200.0, 0.0, H).on_hover_text("Of the points picked, or of every corner when none is. It follows the curves beside it, and stays as easy to change.").changed() { said.changed |= e.act(Do::Soft(soft.round()), here.top, here.space); }
                 ui.horizontal(|ui| {
@@ -228,7 +264,7 @@ impl App {
                     for (bend, icon, name, what) in BENDS { hit(icon_tile(ui, icon, name, soft > 0.0 && e.bend() == bend, w).on_hover_text(what), Do::Bend(bend)); }
                 });
             }
-            if fold(ui, "Place", "Place", None) {
+            if part == Some(Part::Place) {
                 said.changed |= place_numbers(ui, e, here.shift);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -267,10 +303,19 @@ impl App {
                 note(ui, "Points can move here. Add or remove them in Regular.");
             }
         } }
-        if self.project.mark { return self.whole_mark(ui, here); }
-        if here.end == Some(1) && fold(ui, "Space around", "Space around", None) { self.room(ui, c); }
-        if fold(ui, "Heights", "Heights", None) { self.heights(ui); }
-        self.details(ui, c);
+        if part == Some(Part::Space) {
+            heading(ui, "Around this letter");
+            self.room(ui, c);
+            heading(ui, "Heights of the font");
+            self.heights(ui);
+        }
+        if part == Some(Part::Style) {
+            let k = &mut self.open[2];
+            choice(ui, k, &[(Part::Corners, "Corners"), (Part::Serifs, "Serifs"), (Part::Traps, "Ink traps")]);
+            let k = *k;
+            self.details(ui, c, k);
+        }
+        if part != Some(Part::Points) || mark { return; }
         let touched = self.project.edits.contains_key(&c) || self.project.thin_fixes.contains_key(&c) || self.project.heavy_fixes.contains_key(&c);
         if self.chosen.is_empty() && touched && button(ui, "Back to the drawing", true).clicked() { said.forget = true; }
         if !here.phone { ui.add_space(4.0); note(ui, "Shift click picks one more. Double-click a side to add a point, a point to make it smooth. Shift keeps to 45° and 90°. With Alt a handle moves by itself, and a point gives new ones. Hold Space to see the letter alone."); }
@@ -280,7 +325,7 @@ impl App {
     fn layer_part(&mut self, ui: &mut Ui, here: &Here, said: &mut Said) -> Option<Outline> {
         let c = self.letter;
         let several = self.chosen.len() > 1;
-        if !fold(ui, "Layer", if several { "Make one shape" } else { "Layer" }, None) { return None; }
+        if several { heading(ui, "Make one shape"); }
         let mut trial = None;
         if several {
             let mut into = None;
@@ -314,7 +359,7 @@ impl App {
             }
             fader(ui, "Grow", &signed(l.grow), &mut l.grow, -80.0..=80.0, 0.0, H).on_hover_text("Larger or smaller all around, by as much everywhere.");
             l.grow = l.grow.round();
-            if let Some(mode) = hot { let mut k: Vec<Layer> = all.clone(); k[i].mode = mode; trial = Some(if self.project.mark { family::stack_fine(start, &k) } else { family::stack(start, &k, &mut vec![]) }); }
+            if let Some(mode) = hot { let mut k: Vec<Layer> = all.clone(); k[i].mode = mode; trial = Some(if self.project.mark { family::stack_fine(start, &k, &self.project.serifs_of(c)) } else { family::stack(start, &k, &mut vec![]) }); }
         }
         if let Some(t) = self.project.layers.get(&c).and_then(|l| l.get(self.chosen[0])).and_then(|l| l.tie).filter(|_| !several) {
             let all = self.project.sharing(t.part);
@@ -342,16 +387,20 @@ impl App {
     }
 
     /// Corners, ink traps and serifs, seen from one letter: whether it has them, and whether they are everyone's or its own.
-    pub fn details(&mut self, ui: &mut Ui, c: char) {
+    pub fn details(&mut self, ui: &mut Ui, c: char, part: Part) {
         let mark = self.project.mark;
         let p = &mut self.project;
         let mut own = p.own.get(&c).copied().unwrap_or_default();
         let mut off = p.without.get(&c).copied().unwrap_or_default();
         let (traps, serifs, edges) = (p.traps_of(c), p.serifs_of(c), p.edges_of(c));
         let words = [(false, "On every letter"), (true, "Only on this")];
-        macro_rules! detail { ($title:literal, $field:ident, $now:expr, $controls:ident) => {
+        // An o has no end to put one on. Better to say so than to seem broken.
+        let all = p.layers.get(&c).map_or(&[][..], |l| l);
+        let bare = mark && serifs.on && !all.is_empty() && !all.iter().any(|l| l.on && l.mode == Mode::Add && l.serifed(&serifs) != l.solid());
+        let none: &[&str] = if bare { &["Serifs"] } else { &[] };
+        macro_rules! detail { ($part:expr, $title:literal, $field:ident, $now:expr, $controls:ident) => { if part == $part {
             let mut on = $now.on;
-            let open = fold(ui, $title, $title, Some(&mut on));
+            let open = switched(ui, $title, &mut on);
             if on != $now.on {
                 off.$field = false;
                 if on { if !own.$field.unwrap_or(p.$field).on { own.$field = Some({ let mut k = $now; k.on = true; k }); } }
@@ -360,12 +409,15 @@ impl App {
             if open {
                 let mut only = own.$field.is_some();
                 if !mark && choice(ui, &mut only, &words) { if only { own.$field = Some(p.$field); } else if let Some(k) = own.$field.take() { if !p.$field.on { p.$field = k; } } }
+                if none.contains(&$title) { note(ui, "No serif has a place here: they go on straight ends, and these shapes have none."); }
                 if let Some(k) = &mut own.$field { $controls(ui, k); } else { $controls(ui, &mut p.$field); }
             }
-        } }
-        detail!("All corners", edges, edges, edge_controls);
-        detail!("Ink traps", traps, traps, trap_controls);
-        detail!("Serifs", serifs, serifs, serif_controls);
+        } } }
+        let edge_part = |ui: &mut Ui, e: &mut Edges| edge_controls(ui, e, !mark);
+        detail!(Part::Corners, "All corners", edges, edges, edge_part);
+        detail!(Part::Traps, "Ink traps", traps, traps, trap_controls);
+        let serif_part = |ui: &mut Ui, s: &mut Serifs| serif_controls(ui, s, !mark);
+        detail!(Part::Serifs, "Serifs", serifs, serifs, serif_part);
         if own == Default::default() { p.own.remove(&c); } else { p.own.insert(c, own); }
         if off == Default::default() { p.without.remove(&c); } else { p.without.insert(c, off); }
     }
@@ -411,11 +463,15 @@ impl App {
     }
 
     /// What goes for every letter: the part of the inspector that is always the same.
-    pub fn style(&mut self, ui: &mut Ui) {
-        if fold(ui, "Heights", "Heights", None) { self.heights(ui); }
+    pub fn style(&mut self, ui: &mut Ui, phone: bool) {
+        if self.project.mark { return self.whole_mark(ui, phone); }
+        let p = &self.project;
+        let part = tabs(ui, &mut self.open[1], &[(Part::Shape, "Shape", p.blocks.is_some()), (Part::Version, "Version", p.seen != Kind::Plain), (Part::Corners, "Corners", p.edges.on), (Part::Serifs, "Serifs", p.serifs.on), (Part::Traps, "Ink traps", p.traps.on)]).unwrap_or(Part::Shape);
+        if part == Part::Shape { heading(ui, "Heights"); self.heights(ui); }
         let p = &mut self.project;
 
-        if fold(ui, "Every shape", "Shape", None) {
+        if part == Part::Shape {
+        heading(ui, "Shape");
         if p.blocks.is_none() || !p.letters.is_empty() {
             fader(ui, "Width", &percent(p.width), &mut p.width, 0.55..=1.6, 1.0, H);
             fader(ui, "Bars", &percent(p.contrast), &mut p.contrast, 0.2..=1.3, 1.0, H);
@@ -426,7 +482,7 @@ impl App {
         if let Some(w) = &mut p.mono { fader(ui, "Each letter takes", &whole(*w), w, 300.0..=1000.0, 600.0, H); }
         }
 
-        if fold(ui, "Versions", "Versions", None) {
+        if part == Part::Version {
             for (row, pictures) in KINDS.chunks(6).zip(version_pictures().chunks(6)) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -441,20 +497,21 @@ impl App {
             }
         }
 
-        if fold(ui, "Every corner", "Corners", Some(&mut p.edges.on)) {
-            edge_controls(ui, &mut p.edges);
+        if part == Part::Corners && switched(ui, "Corners", &mut p.edges.on) {
+            edge_controls(ui, &mut p.edges, true);
         }
 
-        if fold(ui, "Every serif", "Serifs", Some(&mut p.serifs.on)) {
-            serif_controls(ui, &mut p.serifs);
+        if part == Part::Serifs && switched(ui, "Serifs", &mut p.serifs.on) {
+            serif_controls(ui, &mut p.serifs, true);
         }
 
-        if fold(ui, "Every trap", "Ink traps", Some(&mut p.traps.on)) {
+        if part == Part::Traps && switched(ui, "Ink traps", &mut p.traps.on) {
             trap_controls(ui, &mut p.traps);
         }
 
+        if part != Part::Shape { return; }
         let mut on = p.blocks.is_some();
-        let open = fold(ui, "Blocks", "Blocks", Some(&mut on));
+        let open = switched(ui, "Blocks", &mut on);
         if on != p.blocks.is_some() {
             p.blocks = on.then(Blocks::default);
             if p.letters.is_empty() { p.mono = p.blocks.map(|b| b.width + b.slit); }

@@ -19,6 +19,8 @@ pub struct Settings {
     /// Of everything in the window, 1 being as designed.
     pub size: f32,
     pub start: bool,
+    /// Whether an assistant like Claude may work in the window. Only when someone says so.
+    pub assistants: bool,
     /// The list of what to do first, beside the letters.
     pub steps: bool,
     pub words: String,
@@ -45,7 +47,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { look: Look::System, size: 1.0, start: true, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, keeps: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
+        Settings { look: Look::System, size: 1.0, start: true, assistants: false, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, keeps: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
     }
 }
 
@@ -66,7 +68,7 @@ impl Settings {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pane { General, Families, Drawing, Keys }
+pub enum Pane { General, Families, Drawing, Assistants, Keys }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Over { Settings(Pane), Family }
@@ -117,7 +119,7 @@ impl App {
         let before = self.settings.clone();
         let mut to = pane;
         let close = over(ui, "settings", vec2(660.0, 520.0), "Settings", |ui, r| {
-            let all = [(Pane::General, "General"), (Pane::Families, if ui.ctx().content_rect().width() < 660.0 { "Families" } else { "New families" }), (Pane::Drawing, "Drawing"), (Pane::Keys, "Shortcuts")];
+            let all = [(Pane::General, "General"), (Pane::Families, if ui.ctx().content_rect().width() < 660.0 { "Families" } else { "New families" }), (Pane::Drawing, "Drawing"), (Pane::Assistants, if ui.ctx().content_rect().width() < 660.0 { "Claude" } else { "Assistants" }), (Pane::Keys, if ui.ctx().content_rect().width() < 660.0 { "Keys" } else { "Shortcuts" })];
             let narrow = r.width() < 520.0;
             let page = if narrow {
                 place(ui, "panes", Rect::from_min_size(r.min + vec2(12.0, 10.0), vec2(r.width() - 24.0, 34.0)), |ui| choice(ui, &mut to, &all));
@@ -127,7 +129,7 @@ impl App {
                 ui.painter().vline(list.right(), list.y_range(), Stroke::new(1.0, b.tile_hover));
                 place(ui, "panes", list.shrink2(vec2(10.0, 12.0)), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    for ((p, name), icon) in all.into_iter().zip([Icon::Settings, Icon::New, Icon::Points, Icon::Letters]) { if list_row(ui, icon, name, pane == p, None).clicked() { to = p; } }
+                    for ((p, name), icon) in all.into_iter().zip([Icon::Settings, Icon::New, Icon::Points, Icon::Link, Icon::Letters]) { if list_row(ui, icon, name, pane == p, None).clicked() { to = p; } }
                 });
                 ui.painter().text(list.left_bottom() + vec2(20.0, -18.0), Align2::LEFT_CENTER, format!("Gutenberg {}", env!("CARGO_PKG_VERSION")), text(12.0), b.quiet);
                 Rect::from_min_max(pos2(list.right() + 24.0, r.top() + 10.0), r.max - vec2(24.0, 8.0))
@@ -164,6 +166,21 @@ impl App {
                         toggle(ui, "Curves keep their form", "When a point moves, the handles of the curves beside it move in proportion.", &mut s.keeps);
                         fader(ui, "Shift and an arrow move by", &format!("{:.0} units", s.leap), &mut s.leap, 2.0..=50.0, 10.0, 38.0);
                         s.leap = s.leap.round();
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    Pane::Assistants => note(ui, "Only in the app for your computer. A browser lets nobody in."),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Pane::Assistants => {
+                        toggle(ui, "Let assistants work in this window", "Claude can then look at your letters and change them. You see it as it happens, and Undo takes it back.", &mut s.assistants);
+                        let who = self.door.as_ref().map(|d| d.who());
+                        note(ui, &match who { _ if !s.assistants => "Off. Nobody gets in.".to_string(), Some(Some(w)) => format!("On. {w} was here last."), _ => "On. Nobody was here yet.".into() });
+                        section(ui, "Tell Claude about Gutenberg, once", None);
+                        note(ui, "Claude Code: copy this command and run it in a terminal.");
+                        if button(ui, "Copy the command", true).clicked() { ui.ctx().copy_text(crate::mcp::command()); self.message = Some("Copied. Run it in a terminal.".into()); }
+                        note(ui, "Claude Desktop: copy this into its settings file, under Settings, Developer, Edit Config.");
+                        if button(ui, "Copy the settings", true).clicked() { ui.ctx().copy_text(crate::mcp::config()); self.message = Some("Copied. Paste it in Claude’s settings file.".into()); }
+                        section(ui, "What it can do", None);
+                        note(ui, "Everything stays on this computer until the assistant reads it; what it reads goes to the company that runs it. It can draw, change layers, patterns, style and kerning, and save new files in a folder. It can’t delete a file or write over one.");
                     }
                     Pane::Keys => for (name, keys) in KEYS {
                         heading(ui, name);

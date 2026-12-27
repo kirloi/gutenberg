@@ -1489,11 +1489,12 @@ dependencies = [
 
 [[package]]
 name = "gutenberg-app"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "getrandom",
  "gutenberg-core",
  "js-sys",
  "rfd",
@@ -1508,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "gutenberg-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "hayro-interpret",
  "image",

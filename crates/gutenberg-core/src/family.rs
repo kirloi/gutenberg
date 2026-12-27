@@ -3,7 +3,7 @@
 use crate::blocks::Blocks;
 use crate::share::Tie;
 use crate::effect::{Effects, Kind};
-use crate::details::{dress, edge, Edges, Own, Serifs, Traps, Without};
+use crate::details::{self, dress, edge, Edges, Own, Serifs, Traps, Without};
 use crate::heights::refit;
 use crate::kerning::Kerning;
 use crate::names;
@@ -150,10 +150,13 @@ pub struct Layer {
     /// What it shares with layers of other letters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tie: Option<Tie>,
+    /// The letter it was written as, in a logotype: serifs go where that letter has them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letter: Option<char>,
 }
 fn is_zero(v: &f64) -> bool { *v == 0.0 }
 
-impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], hands: vec![], line: None, grow: 0.0, pattern: None, tie: None } } }
+impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], hands: vec![], line: None, grow: 0.0, letter: None, pattern: None, tie: None } } }
 
 impl Layer {
     pub fn new(name: impl Into<String>, o: &[Contour], mode: Mode) -> Layer { let mut l = Layer { name: name.into(), mode, ..Layer::default() }; l.set(o); l }
@@ -166,7 +169,10 @@ impl Layer {
     }
     pub fn set(&mut self, o: &[Contour]) { self.path = outline::path(o).to_svg(); self.corners = outline::corners(o); self.hands = outline::hands(o); }
     /// What it covers, with everything done to it.
-    pub fn shape(&self) -> Outline { let o = self.solid(); self.pattern.map_or_else(|| o.clone(), |p| p.on(&o)) }
+    pub fn shape(&self) -> Outline { self.filled(self.solid()) }
+    fn filled(&self, o: Outline) -> Outline { match self.pattern { Some(p) => p.on(&o), None => o } }
+    /// With the serifs of a logotype, which its pattern then fills as well.
+    pub fn serifed(&self, s: &Serifs) -> Outline { details::serifed(self.letter, &self.solid(), s) }
     /// The same before its pattern: where it is, to pick it by.
     pub fn solid(&self) -> Outline { shape::finish(&self.outline(), self.line.as_ref(), self.grow) }
 }
@@ -331,7 +337,7 @@ impl Project {
         let Some(layers) = self.layers.get_mut(&c) else { return };
         let start = if self.bare.contains(&c) { vec![] } else { drawing.to_vec() };
         let size = if self.mark { FINE } else { CAP };
-        let o = stack_as(start, layers, size, &mut vec![], &mut vec![]);
+        let o = stack_as(start, layers, size, &Serifs::default(), &mut vec![], &mut vec![]);
         if o.is_empty() { return; }
         layers.retain(|l| !l.on || l.mode == Mode::Guide);
         if layers.is_empty() { self.layers.remove(&c); }
@@ -349,7 +355,7 @@ impl Project {
         for (i, &c) in all.iter().enumerate() {
             let s = f.at(&f.glyphs[&c], weight);
             if x == 0.0 && i == 0 { x = -outline::bounds(&s.outline).map_or(0.0, |b| b.x0); }
-            if !s.outline.is_empty() { layers.push(Layer::new(names::label(c), &outline::map(&s.outline, |p| p + Vec2::new(x, 0.0)), Mode::Add)); }
+            if !s.outline.is_empty() { layers.push(Layer { letter: Some(c), ..Layer::new(names::label(c), &outline::map(&s.outline, |p| p + Vec2::new(x, 0.0)), Mode::Add) }); }
             x += s.advance + all.get(i + 1).map_or(0.0, |n| f.kern(c, *n, weight));
         }
         if layers.is_empty() { self.layers.remove(&names::MARK); }
@@ -359,7 +365,12 @@ impl Project {
     /// Nothing drawn and nothing to make letters from: only what was decided about the family.
     pub fn is_blank(&self) -> bool { self.letters.is_empty() && self.edits.is_empty() && self.layers.is_empty() && self.blocks.is_none() }
     pub fn save(&self) -> String { serde_json::to_string_pretty(self).expect("plain data") }
-    pub fn open(text: &str) -> Result<Project, String> { serde_json::from_str(text).map_err(|_| "This isn’t a Gutenberg file, or it is damaged.".into()) }
+    pub fn open(text: &str) -> Result<Project, String> {
+        let mut p: Project = serde_json::from_str(text).map_err(|_| "This isn’t a Gutenberg file, or it is damaged.")?;
+        // The first logotypes kept a layer's letter only as its name.
+        if p.mark { for l in p.layers.values_mut().flatten().filter(|l| l.letter.is_none()) { let mut c = l.name.chars(); l.letter = c.next().filter(|k| c.next().is_none() && k.is_alphanumeric()); } }
+        Ok(p)
+    }
 }
 
 /// One letter in one weight. The origin is on the baseline, at the left of its space.
@@ -576,12 +587,13 @@ impl Family {
         let before = before.filter(|b| b.0.mark);
         let drawn = project.drawing(c).map(|o| outline::tidy(&outline::softened(&o), FINE)).filter(|o| !o.is_empty());
         let layers = project.layers.get(&c).map_or(&[][..], |l| l);
-        let kept = before.filter(|(p, f)| p.layers.get(&c) == project.layers.get(&c) && p.bare.contains(&c) == project.bare.contains(&c) && f.drawn.get(&c) == drawn.as_ref()).and_then(|(_, f)| Some((f.work.stacked.get(&c)?.clone(), f.work.covers.clone(), f.metrics)));
+        let kept = before.filter(|(p, f)| p.layers.get(&c) == project.layers.get(&c) && p.serifs_of(c) == project.serifs_of(c) && p.bare.contains(&c) == project.bare.contains(&c) && f.drawn.get(&c) == drawn.as_ref()).and_then(|(_, f)| Some((f.work.stacked.get(&c)?.clone(), f.work.covers.clone(), f.metrics)));
         let ((o, notes), covers, metrics) = kept.unwrap_or_else(|| {
-            let mut covers = before.map(|b| b.1.work.covers.clone()).unwrap_or_default();
+            let serifs = project.serifs_of(c);
+            let mut covers = before.filter(|b| b.0.serifs_of(c) == serifs).map(|b| b.1.work.covers.clone()).unwrap_or_default();
             let mut notes = vec![];
-            let start = drawn.clone().filter(|_| !project.bare.contains(&c)).unwrap_or_default();
-            let o = stack_as(start, layers, FINE, &mut notes, &mut covers);
+            let start = drawn.clone().filter(|_| !project.bare.contains(&c)).map(|o| details::serifed(None, &o, &serifs)).unwrap_or_default();
+            let o = stack_as(start, layers, FINE, &serifs, &mut notes, &mut covers);
             covers.retain(|k| layers.contains(&k.0));
             let mut m = Metrics::default();
             // Stripes say nothing about how thick a stroke is.
@@ -594,8 +606,9 @@ impl Family {
         if o.is_empty() { return None; }
         let plain = [o.clone(), o.clone(), o.clone()];
         let bars = [metrics.bar; 3];
-        let (serifs, traps) = (project.serifs_of(c), project.traps_of(c));
-        let raw = if serifs.on || traps.on { dress(c, &plain, &metrics, bars, &serifs, &traps) } else { plain.clone() };
+        // Serifs are on the layers by now, where the letters are known and before anything is cut or filled.
+        let traps = project.traps_of(c);
+        let raw = if traps.on { dress(c, &plain, &metrics, bars, &Serifs::default(), &traps) } else { plain.clone() };
         let masters = edge(raw, metrics.stem, bars, &project.edges_of(c)).map(|outline| Shape { advance: outline::bounds(&outline).map_or(1.0, |b| b.x1.max(1.0)), outline });
         let strokes = [metrics.stem.min(metrics.bar); 3];
         let versions = before.map(|b| b.1).filter(|f| f.kind == project.seen && f.effects == project.effects && f.strokes == strokes).map(|f| f.versions.clone()).unwrap_or_default();
@@ -715,15 +728,15 @@ pub fn merge_as(shapes: &[Outline], mode: Mode, size: f64) -> Outline {
 }
 
 /// A letter's shapes, one over the other.
-pub fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline { stack_as(start, layers, CAP, notes, &mut vec![]) }
+pub fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline { stack_as(start, layers, CAP, &Serifs::default(), notes, &mut vec![]) }
 /// The same for a logotype, where small things count.
-pub fn stack_fine(start: Outline, layers: &[Layer]) -> Outline { stack_as(start, layers, FINE, &mut vec![], &mut vec![]) }
+pub fn stack_fine(start: Outline, layers: &[Layer], serifs: &Serifs) -> Outline { stack_as(start, layers, FINE, serifs, &mut vec![], &mut vec![]) }
 /// The same, where `size` says what is too small to keep, and `covers` has what layers cover that was found before.
-fn stack_as(start: Outline, layers: &[Layer], size: f64, notes: &mut Vec<String>, covers: &mut Covers) -> Outline {
+fn stack_as(start: Outline, layers: &[Layer], size: f64, serifs: &Serifs, notes: &mut Vec<String>, covers: &mut Covers) -> Outline {
     let mut now = outline::path(&start);
     let mut any = false;
     for l in layers.iter().filter(|l| l.on && l.mode != Mode::Guide) {
-        let p = covers.iter().find(|k| k.0 == *l).map(|k| k.1.clone()).unwrap_or_else(|| { let p = outline::path(&outline::tidy(&l.shape(), size)); if size == FINE { covers.push((l.clone(), p.clone())); } p });
+        let p = covers.iter().find(|k| k.0 == *l).map(|k| k.1.clone()).unwrap_or_else(|| { let o = if serifs.on && l.mode == Mode::Add { l.filled(l.serifed(serifs)) } else { l.shape() }; let p = outline::path(&outline::tidy(&o, size)); if size == FINE { covers.push((l.clone(), p.clone())); } p });
         if p.elements().is_empty() { continue; }
         now = if now.elements().is_empty() { if matches!(l.mode, Mode::Add | Mode::Except) { p } else { now } } else { crate::sketch::combine(&now, &p, number(l.mode), notes) };
         any = true;

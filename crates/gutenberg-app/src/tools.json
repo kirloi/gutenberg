@@ -1,0 +1,1127 @@
+[
+ {
+  "name": "get_project",
+  "title": "Look at the project",
+  "description": "What is open: a font family or a logotype, its name, letters, weights, style, kerning, and what the person has on screen.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Look at the project",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_letter",
+  "title": "Look at a letter",
+  "description": "The layers of a letter or of the logotype from the lowest up, with their paths, and its size and space.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "weight": {
+     "type": "number",
+     "minimum": 200,
+     "maximum": 900,
+     "description": "200 to 900"
+    },
+    "outline": {
+     "type": "boolean",
+     "description": "Also the finished outline as a path. Long for patterns"
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Look at a letter",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "see",
+  "title": "See it",
+  "description": "A picture of words, a letter or the logotype as it is now, black on white.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "Words to set in the font. Left out, the letter, or else the usual words"
+    },
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "weight": {
+     "type": "number",
+     "minimum": 200,
+     "maximum": 900,
+     "description": "200 to 900"
+    },
+    "width": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 2000,
+     "description": "Pixels. 1000 when left out"
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "See it",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "show",
+  "title": "Show the person a page",
+  "description": "Turns the window to a page and a letter, so that the person sees what you talk about.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "page": {
+     "type": "string",
+     "enum": [
+      "Letters",
+      "Draw",
+      "Kerning",
+      "Family",
+      "Test",
+      "Export"
+     ],
+     "description": "A logotype has only Draw and Export"
+    },
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Show the person a page",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "new_project",
+  "title": "Begin something new",
+  "description": "Begins a font family or a logotype in the place of what is open. Undo brings that back, but ask first if the person was working on something else.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "font",
+      "logotype"
+     ],
+     "description": "Which"
+    },
+    "name": {
+     "type": "string",
+     "description": "Its name"
+    },
+    "words": {
+     "type": "string",
+     "description": "Logotype: letters to begin with, each a layer"
+    },
+    "weight": {
+     "type": "number",
+     "minimum": 200,
+     "maximum": 900,
+     "description": "Logotype: of those letters"
+    },
+    "designer": {
+     "type": "string",
+     "description": "Font: who draws it"
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Begin something new",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "change_family",
+  "title": "Change the family",
+  "description": "What goes for the whole font. Only what is given changes. A logotype has only its name.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Its name"
+    },
+    "designer": {
+     "type": "string",
+     "description": "Who draws it"
+    },
+    "weights": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "enum": [
+       200,
+       300,
+       400,
+       500,
+       600,
+       700,
+       800,
+       900
+      ]
+     },
+     "minItems": 1,
+     "description": "The weights it has"
+    },
+    "widths": {
+     "type": "boolean",
+     "description": "Also a condensed and an extended family"
+    },
+    "width": {
+     "type": "number",
+     "minimum": 0.55,
+     "maximum": 1.6,
+     "description": "Of every letter, 1 as drawn"
+    },
+    "contrast": {
+     "type": "number",
+     "minimum": 0.2,
+     "maximum": 1.3,
+     "description": "How thick bars are, 1 as drawn"
+    },
+    "spacing": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 3,
+     "description": "Between letters, 1 as worked out"
+    },
+    "mono": {
+     "anyOf": [
+      {
+       "type": "number",
+       "minimum": 300,
+       "maximum": 1000,
+       "description": "What each letter takes, or null for their own widths"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "italic": {
+     "type": "object",
+     "properties": {
+      "on": {
+       "type": "boolean",
+       "description": "Whether it has them"
+      },
+      "angle": {
+       "type": "number",
+       "minimum": 2,
+       "maximum": 20,
+       "description": "Degrees"
+      },
+      "curves": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "How much the slant is put right"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Change the family",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_style",
+  "title": "Change the style",
+  "description": "Serifs, ink traps, corners and versions. Only what is given changes. With a letter, only for that one letter of a font.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "serifs": {
+     "type": "object",
+     "properties": {
+      "on": {
+       "type": "boolean",
+       "description": "On or off"
+      },
+      "length": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 150,
+       "description": "How far it stands out"
+      },
+      "thickness": {
+       "type": "number",
+       "minimum": 4,
+       "maximum": 140,
+       "description": "At its tip"
+      },
+      "bracket": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 260,
+       "description": "How far up the stem it begins"
+      },
+      "curve": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "0 a straight wedge, 1 round"
+      },
+      "grows": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "How much it follows the weight"
+      }
+     },
+     "additionalProperties": false
+    },
+    "ink_traps": {
+     "type": "object",
+     "properties": {
+      "on": {
+       "type": "boolean",
+       "description": "On or off"
+      },
+      "width": {
+       "type": "number",
+       "minimum": 6,
+       "maximum": 80,
+       "description": "Width"
+      },
+      "depth": {
+       "type": "number",
+       "minimum": 10,
+       "maximum": 200,
+       "description": "Depth"
+      },
+      "tip": {
+       "type": "string",
+       "enum": [
+        "Square",
+        "Round",
+        "Point"
+       ],
+       "description": "Its end"
+      },
+      "slanted": {
+       "type": "boolean",
+       "description": "Also where slanted strokes meet"
+      },
+      "bend": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 3,
+       "description": "How much it follows the curve"
+      },
+      "angle": {
+       "type": "number",
+       "minimum": 30,
+       "maximum": 150,
+       "description": "Of a square end"
+      },
+      "open": {
+       "type": "number",
+       "minimum": 30,
+       "maximum": 130,
+       "description": "The widest corner that gets one, in degrees"
+      }
+     },
+     "additionalProperties": false
+    },
+    "corners": {
+     "type": "object",
+     "properties": {
+      "on": {
+       "type": "boolean",
+       "description": "On or off"
+      },
+      "bend": {
+       "type": "string",
+       "enum": [
+        "Round",
+        "Straight",
+        "Scoop",
+        "Notch"
+       ],
+       "description": "What becomes of them"
+      },
+      "size": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 200,
+       "description": "Of outer corners"
+      },
+      "inside": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 200,
+       "description": "Of inner corners"
+      },
+      "grows": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1,
+       "description": "How much it follows the weight"
+      }
+     },
+     "additionalProperties": false
+    },
+    "version": {
+     "type": "string",
+     "enum": [
+      "Plain",
+      "Outline",
+      "Inline",
+      "Shadow",
+      "Block",
+      "Stencil"
+     ],
+     "description": "The version it is seen in. Block is 3D. Not for one letter"
+    },
+    "effects": {
+     "type": "object",
+     "description": "The numbers of the versions",
+     "properties": {
+      "line": {
+       "type": "number",
+       "minimum": 4,
+       "maximum": 60,
+       "description": "Outline"
+      },
+      "inline": {
+       "type": "number",
+       "minimum": 4,
+       "maximum": 60,
+       "description": "Inline"
+      },
+      "far": {
+       "type": "number",
+       "minimum": 10,
+       "maximum": 240,
+       "description": "Shadow and 3D: how far"
+      },
+      "angle": {
+       "type": "number",
+       "minimum": -180,
+       "maximum": 180,
+       "description": "Shadow and 3D: which way"
+      },
+      "gap": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 60,
+       "description": "Shadow: white between"
+      },
+      "hollow": {
+       "type": "boolean",
+       "description": "Shadow and 3D: the letter left white"
+      },
+      "bridge": {
+       "type": "number",
+       "minimum": 8,
+       "maximum": 120,
+       "description": "Stencil: width of bridges"
+      },
+      "tilt": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 180,
+       "description": "Stencil: which way they run"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Change the style",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add_letters",
+  "title": "Add letters to a logotype",
+  "description": "Writes letters beside what is there. Each is a layer.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "The letters"
+    },
+    "weight": {
+     "type": "number",
+     "minimum": 200,
+     "maximum": 900,
+     "description": "200 to 900"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Add letters to a logotype",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_drawing",
+  "title": "Draw a letter of a font",
+  "description": "Draws a letter of a font, or replaces its drawing, in the Regular. The other weights follow. For more than one shape, or shapes that cut, use add_layer.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "path": {
+     "type": "string",
+     "description": "An SVG path in font units, y up, for example \"M0 0H80V700H0Z\""
+    }
+   },
+   "required": [
+    "letter",
+    "path"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Draw a letter of a font",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "take_apart",
+  "title": "Take a drawing apart",
+  "description": "Makes a layer of each shape of a drawn letter, to change them one by one. Fonts only.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    }
+   },
+   "required": [
+    "letter"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Take a drawing apart",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add_layer",
+  "title": "Add a layer",
+  "description": "Puts a shape on top of a letter or of the logotype.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "name": {
+     "type": "string",
+     "description": "Its name"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "Add",
+      "Cut",
+      "Cross",
+      "Except",
+      "Guide"
+     ],
+     "description": "What it does with what is under it: adds, cuts out, keeps where they cross, leaves out where they cross, or is only a guide"
+    },
+    "on": {
+     "type": "boolean",
+     "description": "Whether it counts"
+    },
+    "path": {
+     "type": "string",
+     "description": "An SVG path in font units, y up, for example \"M0 0H80V700H0Z\""
+    },
+    "line": {
+     "anyOf": [
+      {
+       "type": "object",
+       "description": "Makes the path the middle of a stroke. null makes it an edge again",
+       "properties": {
+        "width": {
+         "type": "number",
+         "minimum": 4,
+         "maximum": 300,
+         "description": "Thickness"
+        },
+        "thin": {
+         "type": "number",
+         "minimum": 0.05,
+         "maximum": 1,
+         "description": "Thickness across the pen, as a share"
+        },
+        "angle": {
+         "type": "number",
+         "minimum": -90,
+         "maximum": 90,
+         "description": "Of the pen, in degrees"
+        },
+        "cap": {
+         "type": "string",
+         "enum": [
+          "Flat",
+          "Round",
+          "Square"
+         ],
+         "description": "How it ends"
+        },
+        "round": {
+         "type": "boolean",
+         "description": "Round turns"
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "grow": {
+     "type": "number",
+     "minimum": -80,
+     "maximum": 80,
+     "description": "Larger or smaller all around"
+    },
+    "pattern": {
+     "anyOf": [
+      {
+       "type": "object",
+       "description": "What fills it, in a logotype only. null takes it off",
+       "properties": {
+        "of": {
+         "type": "string",
+         "enum": [
+          "Stripes",
+          "Waves",
+          "Grid",
+          "Checks",
+          "Dots",
+          "Rings",
+          "Rays"
+         ],
+         "description": "Which"
+        },
+        "step": {
+         "type": "number",
+         "minimum": 8,
+         "maximum": 200,
+         "description": "From one to the next. 50 is usual"
+        },
+        "ink": {
+         "type": "number",
+         "minimum": 0.05,
+         "maximum": 0.95,
+         "description": "How much is black"
+        },
+        "angle": {
+         "type": "number",
+         "minimum": -180,
+         "maximum": 180,
+         "description": "Degrees"
+        },
+        "fade": {
+         "type": "number",
+         "minimum": -1,
+         "maximum": 1,
+         "description": "From light to dark across the shape"
+        },
+        "edge": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 60,
+         "description": "A solid line inside the edge"
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Add a layer",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "change_layer",
+  "title": "Change a layer",
+  "description": "Only what is given changes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "layer": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Its number in get_letter. 0 is the lowest"
+    },
+    "name": {
+     "type": "string",
+     "description": "Its name"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "Add",
+      "Cut",
+      "Cross",
+      "Except",
+      "Guide"
+     ],
+     "description": "What it does with what is under it: adds, cuts out, keeps where they cross, leaves out where they cross, or is only a guide"
+    },
+    "on": {
+     "type": "boolean",
+     "description": "Whether it counts"
+    },
+    "path": {
+     "type": "string",
+     "description": "An SVG path in font units, y up, for example \"M0 0H80V700H0Z\""
+    },
+    "line": {
+     "anyOf": [
+      {
+       "type": "object",
+       "description": "Makes the path the middle of a stroke. null makes it an edge again",
+       "properties": {
+        "width": {
+         "type": "number",
+         "minimum": 4,
+         "maximum": 300,
+         "description": "Thickness"
+        },
+        "thin": {
+         "type": "number",
+         "minimum": 0.05,
+         "maximum": 1,
+         "description": "Thickness across the pen, as a share"
+        },
+        "angle": {
+         "type": "number",
+         "minimum": -90,
+         "maximum": 90,
+         "description": "Of the pen, in degrees"
+        },
+        "cap": {
+         "type": "string",
+         "enum": [
+          "Flat",
+          "Round",
+          "Square"
+         ],
+         "description": "How it ends"
+        },
+        "round": {
+         "type": "boolean",
+         "description": "Round turns"
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "grow": {
+     "type": "number",
+     "minimum": -80,
+     "maximum": 80,
+     "description": "Larger or smaller all around"
+    },
+    "pattern": {
+     "anyOf": [
+      {
+       "type": "object",
+       "description": "What fills it, in a logotype only. null takes it off",
+       "properties": {
+        "of": {
+         "type": "string",
+         "enum": [
+          "Stripes",
+          "Waves",
+          "Grid",
+          "Checks",
+          "Dots",
+          "Rings",
+          "Rays"
+         ],
+         "description": "Which"
+        },
+        "step": {
+         "type": "number",
+         "minimum": 8,
+         "maximum": 200,
+         "description": "From one to the next. 50 is usual"
+        },
+        "ink": {
+         "type": "number",
+         "minimum": 0.05,
+         "maximum": 0.95,
+         "description": "How much is black"
+        },
+        "angle": {
+         "type": "number",
+         "minimum": -180,
+         "maximum": 180,
+         "description": "Degrees"
+        },
+        "fade": {
+         "type": "number",
+         "minimum": -1,
+         "maximum": 1,
+         "description": "From light to dark across the shape"
+        },
+        "edge": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 60,
+         "description": "A solid line inside the edge"
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "move": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 2,
+     "maxItems": 2,
+     "description": "Move by [x, y]"
+    },
+    "scale": {
+     "type": "number",
+     "minimum": 0.01,
+     "maximum": 100,
+     "description": "Around its middle"
+    },
+    "turn": {
+     "type": "number",
+     "minimum": -360,
+     "maximum": 360,
+     "description": "Degrees to the left, around its middle"
+    },
+    "to": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Its new place in the order"
+    }
+   },
+   "required": [
+    "layer"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Change a layer",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "remove_layer",
+  "title": "Take a layer away",
+  "description": "Undo brings it back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "layer": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Its number in get_letter. 0 is the lowest"
+    }
+   },
+   "required": [
+    "layer"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Take a layer away",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "combine_layers",
+  "title": "Make layers into one",
+  "description": "Makes one shape of two or more layers.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "letter": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "layers": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "minItems": 2,
+     "description": "Their numbers"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "Add",
+      "Cut",
+      "Cross",
+      "Except"
+     ],
+     "description": "Cut takes the higher ones out of the lowest"
+    }
+   },
+   "required": [
+    "layers",
+    "mode"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Make layers into one",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_kerning",
+  "title": "Kern a pair",
+  "description": "Sets the space between two letters of a font. Accented letters follow the plain ones. Below 0 brings them together.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "left": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "right": {
+     "type": "string",
+     "description": "The letter: \"A\", \"é\", \"f_i\" for a ligature, \"a.alt\", \"a.ss02\" or \"Q.swsh\". Not needed for a logotype."
+    },
+    "value": {
+     "anyOf": [
+      {
+       "type": "number",
+       "minimum": -500,
+       "maximum": 500,
+       "description": "In units, or null to forget what was set"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "weight": {
+     "type": "number",
+     "minimum": 200,
+     "maximum": 900,
+     "description": "Only in this weight. Left out, the Regular, and the others follow"
+    }
+   },
+   "required": [
+    "left",
+    "right",
+    "value"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Kern a pair",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "undo",
+  "title": "Undo",
+  "description": "Takes back the last step, whoever made it. Look first, or ask, if it may not have been yours.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Undo",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "redo",
+  "title": "Redo",
+  "description": "Does again what was undone last.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Redo",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "export",
+  "title": "Save files",
+  "description": "Saves new files in a folder. It never writes over a file: when one with that name is there, nothing is saved.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "folder": {
+     "type": "string",
+     "description": "The whole path of the folder. It is made if it isn’t there"
+    },
+    "format": {
+     "type": "string",
+     "enum": [
+      "svg",
+      "pdf",
+      "png",
+      "ttf",
+      "woff2",
+      "gutenberg"
+     ],
+     "description": "svg, pdf and png for a logotype, ttf and woff2 for a font, gutenberg for the project itself"
+    },
+    "variable": {
+     "type": "boolean",
+     "description": "Fonts: one variable font, or one for each weight. true when left out"
+    },
+    "margin": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 0.5,
+     "description": "Logotype: room around it, as a share"
+    },
+    "size": {
+     "type": "integer",
+     "enum": [
+      512,
+      1024,
+      2048,
+      4096
+     ],
+     "description": "png: the longer side"
+    },
+    "paper": {
+     "type": "string",
+     "enum": [
+      "None",
+      "White",
+      "Black"
+     ],
+     "description": "png: what is behind it"
+    }
+   },
+   "required": [
+    "folder",
+    "format"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Save files",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ }
+]

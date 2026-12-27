@@ -80,7 +80,7 @@ impl App {
         if made.is_empty() { self.message = Some("Nothing would be left of these. Lay them over each other first.".into()); return; }
         let Some(all) = self.project.layers.get_mut(&self.letter) else { return };
         let l = &mut all[self.chosen[0]];
-        (l.line, l.grow, l.pattern, l.tie) = (None, 0.0, None, None);
+        (l.line, l.grow, l.pattern, l.tie, l.letter) = (None, 0.0, None, None, None);
         l.set(&made);
         for &i in self.chosen[1..].iter().rev() { all.remove(i); }
         self.chosen.truncate(1);

@@ -120,7 +120,7 @@ pub struct Own { pub serifs: Option<Serifs>, pub traps: Option<Traps>, pub edges
 
 /// The three masters with their details on.
 pub fn dress(ch: char, plain: &[Outline; 3], m: &Metrics, bars: [f64; 3], serifs: &Serifs, traps: &Traps) -> [Outline; 3] {
-    let plan = plan(crate::names::plain(ch), &plain[1], m, serifs.on, traps);
+    let plan = plan(Some(crate::names::plain(ch)), false, &plain[1], m, serifs.on, traps);
     if plan.iter().all(Vec::is_empty) { return plain.clone(); }
     std::array::from_fn(|k| {
         let ink = Ink::new(&plain[k]);
@@ -130,6 +130,21 @@ pub fn dress(ch: char, plain: &[Outline; 3], m: &Metrics, bars: [f64; 3], serifs
         let light = Traps { width: traps.width * slim.powf(0.5), depth: traps.depth * slim.powf(1.6), ..*traps };
         plain[k].iter().zip(&plan).map(|(c, p)| if p.is_empty() { c.clone() } else { cut(c, p, &ink, m, serifs, &light, ratio) }).collect()
     })
+}
+
+/// One shape of a logotype with its serifs. It can stand anywhere and in any size, so its own height is the measure and
+/// not the lines of a font. A shape that isn't a letter gets one at every straight end, and so does a letter that has
+/// none in most families, like G: whoever turns them on wants to see some.
+pub fn serifed(letter: Option<char>, o: &Outline, serifs: &Serifs) -> Outline {
+    let Some(b) = outline::bounds(o).filter(|_| serifs.on) else { return o.clone() };
+    let stem = crate::weight::stroke(&[o], true).unwrap_or(b.width()).min(b.width());
+    let bar = crate::weight::stroke(&[o], false).unwrap_or(stem).min(stem * 1.3);
+    let m = Metrics { stem, bar, cap: b.height(), x_height: b.height() * 0.75, ..Metrics::default() };
+    let none = Traps::default();
+    let mut places = plan(letter.map(crate::names::plain), true, o, &m, true, &none);
+    if places.iter().all(Vec::is_empty) { places = plan(None, true, o, &m, true, &none); }
+    let ink = Ink::new(o);
+    o.iter().zip(&places).map(|(c, p)| if p.is_empty() { c.clone() } else { cut(c, p, &ink, &m, serifs, &none, 1.0) }).collect()
 }
 
 /// Something in place of a node, or of two nodes close together.
@@ -143,10 +158,11 @@ enum What {
     Serif { after: bool, out: Vec2, share: f64 },
 }
 
-fn plan(ch: char, o: &Outline, m: &Metrics, serifs: bool, traps: &Traps) -> Vec<Vec<Place>> {
+/// Without a letter, every straight end is as good as another. `free`: it doesn't stand on the lines of a font.
+fn plan(ch: Option<char>, free: bool, o: &Outline, m: &Metrics, serifs: bool, traps: &Traps) -> Vec<Vec<Place>> {
     o.iter().map(|c| {
         let mut all: Vec<Place> = vec![];
-        if serifs && c.area() > 0.0 { all.extend((0..c.len()).filter_map(|i| serif_at(ch, o, c, i, m))); }
+        if serifs && c.area() > 0.0 { all.extend((0..c.len()).filter_map(|i| serif_at(ch, free, o, c, i, m))); }
         if traps.on {
             let n = c.len();
             let mut i = 0;
@@ -191,7 +207,7 @@ fn crotch(c: &Contour, i: usize, span: usize, m: &Metrics, t: &Traps) -> Option<
 }
 
 /// Whether a serif goes on this corner, by where it is and by what the letter is.
-fn serif_at(ch: char, o: &Outline, c: &Contour, i: usize, m: &Metrics) -> Option<Place> {
+fn serif_at(letter: Option<char>, free: bool, o: &Outline, c: &Contour, i: usize, m: &Metrics) -> Option<Place> {
     let n = c.len();
     let h = (i + n - 1) % n;
     if !c.is_line(h) || !c.is_line(i) { return None; }
@@ -202,21 +218,25 @@ fn serif_at(ch: char, o: &Outline, c: &Contour, i: usize, m: &Metrics) -> Option
     if lu < 2.0 || lv < 2.0 || u.cross(v) <= 0.0 { return None; }
     let (u, v) = (u / lu, v / lv);
     let box_ = crate::outline::bounds(o)?;
+    let ch = letter.unwrap_or(' ');
     let place = |after, out, share| Some(Place { at: i, span: 1, what: What::Serif { after, out, share } });
 
     // Feet and heads: a level edge, and a side that rises from it.
     let lines = [0.0, m.x_height, m.cap, m.ascender, m.descender];
-    let on_line = lines.iter().any(|y| (p.y - y).abs() < m.cap * 0.02);
+    let on_line = free || lines.iter().any(|y| (p.y - y).abs() < m.cap * 0.02);
     for (after, side, edge, long) in [(false, u, v, lu), (true, v, u, lv)] {
         if edge.y.abs() > 0.09 || side.y.abs() < 0.5 || long < m.x_height * 0.3 || !on_line { continue; }
         let foot = edge.x > 0.0;
         // At a foot the edge runs right; the left corner comes before it.
         let left = foot != after;
-        let share = wanted(ch, foot, left, (p.x - box_.x0) / box_.width().max(1.0), (p.y - m.x_height).abs() < m.cap * 0.02 && ch.is_lowercase())?;
+        // The arms of a k end lower than its stem.
+        let low = if free { p.y < box_.y1 - box_.height() * 0.1 } else { (p.y - m.x_height).abs() < m.cap * 0.02 };
+        let share = if letter.is_none() { 1.0 } else { wanted(ch, foot, left, (p.x - box_.x0) / box_.width().max(1.0), low && ch.is_lowercase())? };
         // Where two strokes run together, as at the foot of a v, there is no end to put it on.
         let far = if after { &a } else { &b };
         let other = if after { c.seg((h + n - 1) % n) } else { c.seg((i + 1) % n) };
-        let next_side = { let d = if after { other.p0 - other.p3 } else { other.p3 - other.p0 }; d / d.hypot().max(1e-9) };
+        // In a heavy B the bowl begins soon after the stem. It leaves level, unlike the leg of a v, and only its start says so.
+        let next_side = if free { if after { -tangent(&other, true) } else { tangent(&other, false) } } else { let d = if after { other.p0 - other.p3 } else { other.p3 - other.p0 }; d / d.hypot().max(1e-9) };
         let away = if after { side } else { -side };
         let narrow = far.p0.distance(far.p3) < m.stem * 2.0;
         if narrow && next_side.y * away.y > 0.0 && next_side.cross(away).abs() > 0.28 && !("NM".contains(ch) && !foot && side.x.abs() < 0.08) { return None; }
@@ -224,7 +244,7 @@ fn serif_at(ch: char, o: &Outline, c: &Contour, i: usize, m: &Metrics) -> Option
     }
 
     // The ends of arms, as on E and T: an upright edge about as long as a bar is thick.
-    if !"EFLTZz27ÉÊ".contains(ch) { return None; }
+    if letter.is_some() && !"EFLTZz27ÉÊ".contains(ch) { return None; }
     for (after, side, edge, long, end) in [(false, u, v, lu, lv), (true, v, u, lv, lu)] {
         if edge.x.abs() > 0.2 || side.y.abs() > 0.05 || long < m.cap * 0.12 || end > m.bar * 2.0 { continue; }
         if (p.y - box_.y0).abs() < m.cap * 0.03 || (p.y - box_.y1).abs() < m.cap * 0.03 { continue; }

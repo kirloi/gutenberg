@@ -40,6 +40,11 @@ pub enum Format { Ttf, Woff2 }
 
 pub struct App {
     pub settings: Settings,
+    /// Open while assistants may work in this window, and where word of it is left when that isn't the usual place.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub door: Option<crate::mcp::Door>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub word: Option<std::path::PathBuf>,
     /// The first window, while it is open.
     pub start: Option<Start>,
     /// A window over the page.
@@ -57,6 +62,10 @@ pub struct App {
     /// The photo that is being traced.
     pub photo: Option<crate::tracing::Tracing>,
     pub styling: bool,
+    /// Which part of the inspector is open: of what is in hand, of what goes for all of it, and of a letter's own style.
+    pub open: [crate::inspect::Part; 3],
+    /// Whether a logotype had a layer in hand, to turn the inspector when that changes.
+    pub held: Option<bool>,
     pub checking: bool,
     pub checks: crate::checks::Checks,
     /// Goes up with every change to the family.
@@ -140,7 +149,11 @@ impl App {
         let guide = Family::build(&sample).expect("the sample has letters");
         crate::parts::take_letters(&guide);
         let mut app = App {
-            start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, join: String::new(), photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            door: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            word: None,
+            start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, join: String::new(), photo: None, styling: false, open: crate::inspect::Part::FIRST, held: None, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), art: Default::default(), cast: None, more: (String::new(), 700.0), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
@@ -165,7 +178,7 @@ impl App {
     }
 
     /// Nothing of the family before stays in hand.
-    pub fn fresh(&mut self) { self.editor = None; self.chosen.clear(); self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.checking = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
+    pub fn fresh(&mut self) { self.editor = None; self.chosen.clear(); self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.held = None; self.checking = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
 
     pub fn is_sample(&self) -> bool { self.source_name == "sample.sketch" }
 
@@ -299,6 +312,8 @@ impl App {
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.outside(ctx);
         self.keys(ctx);
         let shut = crate::parts::Shut::get(ctx).0;
         if shut != self.settings.shut { self.settings.shut = shut; }

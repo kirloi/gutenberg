@@ -16,6 +16,7 @@ Named after Johannes Gutenberg, who printed with movable type. This is an early 
 - **A style for the whole font.** Serifs of any kind (slab, book, hairline, wedge, flare, typewriter, or your own numbers), ink traps as wide in Black as in Regular, straight or carrying the arch on into the stem, ending flat, round, in a point or at an angle, thinner bars, narrow or wide letters, one width for all. One letter can have its own. None of it touches the drawing, so all of it can be changed back.
 - **Versions of the family.** Outline, inline, shadow, 3D and stencil, from the same drawing and in every weight. Tick the ones you want, and each is exported as a family of its own.
 - **One letter or a logotype.** Start from a word, an empty page or a drawing, and use every tool there is without making a font. Fill any layer with stripes, waves, a grid, checks, dots, rings or rays, cut and cross them, and save it as SVG, PDF or PNG.
+- **Claude can help.** Turn it on in the settings, and Claude, or another assistant that speaks MCP, works in the window you have open: it draws, changes layers, patterns, style and kerning, and looks at the result. You see each change as it is made, and Undo takes it back.
 - **Every corner at once.** Make the whole font soft, rounded, or with ends as round as a pill, or bevel, scoop out or notch every corner, in every weight. One letter can have its own.
 - **Layers in every letter.** Each shape is a layer: click it on the page to pick it, Shift click for one more, and Delete takes it away. Layers add, cut, cross or leave out what is under them, and stay as they are; or make several into one shape. A drawing comes apart into layers and goes back together.
 - **Parts that letters share.** Put a stem or an arch on other letters and it stays one part: change it in n, and h, m and u follow. Each can stand somewhere else, or be flipped.
@@ -61,6 +62,15 @@ Take the one for your system from [Releases](https://github.com/kirloi/gutenberg
 - **Linux:** the `.tar.gz`.
 
 The apps aren’t signed yet, so Windows and macOS stop you the first time. On Windows choose More info, then Run anyway. On a Mac open System Settings, Privacy & Security, and choose Open Anyway.
+
+### With Claude
+
+Open Settings, Assistants, and turn on “Let assistants work in this window”. Then tell Claude about Gutenberg, once:
+
+- **Claude Code:** “Copy the command”, and run it in a terminal.
+- **Claude Desktop:** “Copy the settings”, and paste them under Settings, Developer, Edit Config.
+
+Ask for what you want, with Gutenberg open: “make a logotype of Rio with dots in the R”, “add slab serifs and show me”. It is off until you turn it on, only programs on your computer that can read your files get in, and it can’t delete a file or write over one. What the assistant reads goes to the company that runs it.
 
 To build it yourself you need [Rust](https://rustup.rs) 1.95 or later. On Windows, Linux or a Mac:
 

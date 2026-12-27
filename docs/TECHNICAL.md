@@ -16,7 +16,7 @@ web/build.sh   # dist/web
 
 ## Releases
 
-Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems, and packs them with `packaging/pack.sh` (`.msi` and `.zip`, `.dmg`, `.tar.gz`), installing the `.msi` once to see that it goes on and off; `release.yml` then takes those same files and makes the release, with what the tag says as its notes. Nothing is compiled a second time. The icon is drawn by the test `the_icon`, from the sample's G.
+Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems, and packs them with `packaging/pack.sh` (`.msi` and `.zip`, `.dmg`, `.tar.gz`), installing the `.msi` once to see that it goes on and off; `release.yml` then takes those same files and makes the release, with what the tag says as its notes. Nothing is compiled a second time. The icon is drawn by the test `the_icon`, from `packaging/logo.svg`, which has the paths of the logo as it was drawn. kirloi's mark and name under it are the ones Shekel's installer has.
 
 ## The window
 
@@ -25,6 +25,8 @@ Raise the version in `Cargo.toml`, commit, and push main together with an annota
 `start.rs` is the start window and the three steps of a new family. `settings.rs` has the settings and the family's own window. Settings are kept by eframe, in the user's app data or the browser's storage, never in a project. `tools.rs` has the tools of the page and their keys.
 
 Every button that changes points is a `Do` in `edit.rs`. With the pointer on one, it is done to a copy of the editor and the page shows the result in red (`App.trial`), so a new button has its preview for free. Parts of the panels fold (`parts::fold`), and which are shut is kept with the settings.
+
+The inspector (`inspect.rs`) shows one part at a time. The switch on top says whether it is about what is in hand or about everything, and in a logotype it follows what is clicked (`App.held` is where someone turned it by hand). The tabs under it are `Part`s; a red dot marks one that has something turned on. What is needed less stands under More (`parts::more`).
 
 `shots.rs` goes through the app without opening a window. It can also take the pictures of every page, the README's among them:
 
@@ -37,6 +39,21 @@ and say how long a frame takes while something is pulled:
 
 ```sh
 cargo test --release -p gutenberg-app speed -- --ignored --nocapture
+```
+
+## Assistants
+
+`gutenberg mcp` is a server for the Model Context Protocol on standard input and output, without a window (`mcp.rs`). It holds nothing itself: every tool is asked of the app that is open.
+
+- **The door.** While the setting is on, the app listens on 127.0.0.1, on a port the system picks. The port and a random key are in `door.json` beside the settings, which on Linux and the Mac only its owner can read. A visitor says the key first or is dropped without a word, so a page in a browser, which can reach local ports too, gets nothing. Turned off or closed, the file is emptied.
+- **The hands.** `App::outside` does one request a frame, never while something is being pulled, so each is one step of Undo and the next finds the letters built. `App::hand` checks what was asked against `tools.json`, the same list the assistant is given, then does it, and puts everything back if it fails halfway. A request nobody waits for any more is not done.
+- **A new tool** is an entry in `tools.json` and an arm in `App::do_it`. None may delete a file or write over one.
+
+`a_door_to_try` keeps an app without a window open for 20 seconds, to try the real program against:
+
+```sh
+GUTENBERG_DOOR=/tmp/door.json cargo test --release -p gutenberg-app a_door_to_try -- --ignored
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_project"}}' | GUTENBERG_DOOR=/tmp/door.json target/release/gutenberg mcp
 ```
 
 ## From drawing to family
@@ -115,6 +132,8 @@ Joined letters begin as a layer for each letter. In the other weights they are m
 A logotype is a project with `mark` on. It has one drawing, kept under a character of its own (`names::MARK`), so layers, points, undo and the file work as they do for a letter. `Family::rebuild` sends it to `rebuild_mark`, which makes no weights, space or kerning, and keeps small shapes that a letter would lose as specks (`FINE`). `App::keep_to_mark` runs every frame and after undo, so a logotype is never seen on a page for fonts, or the other way round. `logo.rs` has what only it has in the window, and `mark.rs` writes the artwork.
 
 `pattern.rs` fills a layer. The layer keeps its solid shape (`Layer::solid`), which is what is edited and picked, and `Layer::shape` puts the pattern on. It is measured from the middle of the layer, so it goes along when the layer is moved. Patterns are only for logotypes, because the many small shapes would not match from weight to weight. Versions of a very fine pattern take from seconds to a minute, so `Family::takes` refuses those and the window says why. Those that only take a moment wait until a pull on the page ends (`Family::quick`).
+
+Serifs in a logotype go on each layer before its pattern, and before anything is cut (`details::serifed`). A layer remembers the letter it was written as, so they go where that letter has them. Any other shape gets them at its straight ends. The layer's own height is the measure, so it can be moved and scaled. There is no spacing to make room for them, as there is in a font.
 
 Joining shapes can fail inside linesweeper on some nearly upright edges. `sketch::cross` catches that and tries again on a grid and then turned a little, where the same edges are no longer a problem.
 
