@@ -168,6 +168,20 @@ pub fn shape(f: &Family, labels: &Family, r: &Row) -> BezPath {
     r.letters.iter().flat_map(|(c, x)| (Affine::new([k, 0.0, 0.0, -k, *x, r.y]) * outline::path(&f.at(&f.glyphs[c], r.weight).outline)).elements().to_vec()).collect()
 }
 
+/// A path as a PDF fills it.
+pub(crate) fn ink(p: &BezPath) -> String {
+    let mut d = String::new();
+    for e in p.elements() { let _ = match *e {
+        PathEl::MoveTo(p) => writeln!(d, "{:.1} {:.1} m", p.x, p.y),
+        PathEl::LineTo(p) => writeln!(d, "{:.1} {:.1} l", p.x, p.y),
+        PathEl::CurveTo(a, b, p) => writeln!(d, "{:.1} {:.1} {:.1} {:.1} {:.1} {:.1} c", a.x, a.y, b.x, b.y, p.x, p.y),
+        PathEl::QuadTo(..) => Ok(()),
+        PathEl::ClosePath => writeln!(d, "h"),
+    }; }
+    if !p.elements().is_empty() { d.push('f'); }
+    d
+}
+
 /// The pages as a PDF. Letters are shapes in it, each written once and used wherever it stands.
 pub fn pdf(f: &Family, labels: &Family, pages: &[Vec<Row>]) -> Vec<u8> {
     let mut kinds: BTreeMap<(bool, u64, char), usize> = BTreeMap::new();
@@ -181,15 +195,7 @@ pub fn pdf(f: &Family, labels: &Family, pages: &[Vec<Row>]) -> Vec<u8> {
                     let f = if r.label { labels } else { f };
                     let p = outline::path(&f.at(&f.glyphs[c], r.weight).outline);
                     let b = p.bounding_box().expand();
-                    let mut d = String::new();
-                    for e in p.elements() { let _ = match *e {
-                        PathEl::MoveTo(p) => writeln!(d, "{:.1} {:.1} m", p.x, p.y),
-                        PathEl::LineTo(p) => writeln!(d, "{:.1} {:.1} l", p.x, p.y),
-                        PathEl::CurveTo(a, b, p) => writeln!(d, "{:.1} {:.1} {:.1} {:.1} {:.1} {:.1} c", a.x, a.y, b.x, b.y, p.x, p.y),
-                        PathEl::QuadTo(..) => Ok(()),
-                        PathEl::ClosePath => writeln!(d, "h"),
-                    }; }
-                    if !p.elements().is_empty() { d.push('f'); }
+                    let d = ink(&p);
                     forms.push(format!("<< /Type /XObject /Subtype /Form /BBox [{:.0} {:.0} {:.0} {:.0}] /Length {} >>\nstream\n{d}\nendstream", b.x0 - 1.0, b.y0 - 1.0, b.x1 + 1.0, b.y1 + 1.0, d.len()));
                     forms.len() - 1
                 });
@@ -208,6 +214,11 @@ pub fn pdf(f: &Family, labels: &Family, pages: &[Vec<Row>]) -> Vec<u8> {
         objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources 3 0 R /Contents {} 0 R >>", PAPER.0, PAPER.1, first + i * 2 + 1));
         objects.push(format!("<< /Length {} >>\nstream\n{s}\nendstream", s.len()));
     }
+    file(&objects)
+}
+
+/// Numbered from 1, the catalogue being the first.
+pub(crate) fn file(objects: &[String]) -> Vec<u8> {
     let mut out = String::from("%PDF-1.4\n");
     let mut at = vec![];
     for (i, o) in objects.iter().enumerate() { at.push(out.len()); let _ = writeln!(out, "{} 0 obj\n{o}\nendobj", i + 1); }

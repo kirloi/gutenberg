@@ -14,6 +14,9 @@ fn open(settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> 
 fn open_at(sharp: f32, settings: Settings, size: [f32; 2], theme: egui::Theme, draws: bool) -> Harness<'static, Option<App>> {
     let settings = Settings { look: if theme == egui::Theme::Dark { crate::settings::Look::Dark } else { crate::settings::Look::Light }, ..settings };
     let h = Harness::builder().with_size(size).with_pixels_per_point(sharp).with_theme(theme).with_context_setup(crate::theme::install);
+    // GitHub's Linux machines have no graphics to draw with. So a test that asks for them without being one of those
+    // that take pictures fails here too, and not only there once it is pushed.
+    assert!(!draws || std::env::var("GUTENBERG_SHOTS").is_ok(), "only `pictures` may draw: open it with `false`");
     let h = if draws { h.wgpu() } else { h };
     let mut h = h.build_ui_state(move |ui, app: &mut Option<App>| {
         let app = app.get_or_insert_with(|| App::with(ui.ctx(), settings.clone()));
@@ -39,7 +42,7 @@ fn quiet() -> Settings { Settings { start: false, ..Default::default() } }
 
 /// Where a place on the letter is on the screen.
 fn spot(h: &mut Harness<'static, Option<App>>, x: f64, y: f64) -> Pos2 {
-    let c = app(h).letter;
+    let c = gutenberg_core::names::label(app(h).letter);
     let area = h.get_by_label(&format!("The points of {c}")).rect();
     app(h).editor.as_ref().unwrap().shown((x, y).into(), area)
 }
@@ -438,7 +441,7 @@ fn a_drawing_in_layers_and_back() {
 #[test]
 fn a_new_family_of_one_weight() {
     let mut h = open(Settings::default(), [1280.0, 800.0], egui::Theme::Light, false);
-    press(&mut h, "New family");
+    press(&mut h, "Font family");
     press(&mut h, "Next");
     h.get_by_label("Name").focus();
     h.step();
@@ -658,6 +661,18 @@ fn speed() {
     h.run_steps(3);
     let (from, to) = (spot(&mut h, 430.0, 60.0), spot(&mut h, 520.0, 90.0));
     run("a line, with twenty letters in layers", &mut h, from, to);
+    // A word of nine letters, all with a pattern, and one of them moved.
+    for (name, seen) in [("a logotype of patterns", gutenberg_core::Kind::Plain), ("the same with a shadow", gutenberg_core::Kind::Shadow)] {
+        let mut h = logo([1280.0, 900.0], egui::Theme::Light, "Gutenberg", false);
+        for l in app(&mut h).project.layers.get_mut(&MARK).unwrap() { l.pattern = Some(Pattern { of: Motif::Dots, ..Pattern::default() }); }
+        app(&mut h).project.seen = seen;
+        app(&mut h).chosen = vec![0];
+        h.run_steps(3);
+        let before = app(&mut h).project.layers[&MARK][0].solid();
+        let (from, to) = (spot(&mut h, 60.0, 350.0), spot(&mut h, 160.0, 500.0));
+        run(name, &mut h, from, to);
+        assert!(app(&mut h).project.layers[&MARK][0].solid() != before, "nothing was pulled");
+    }
     let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
     app(&mut h).project.serifs.on = true;
     app(&mut h).project.traps.on = true;
@@ -748,6 +763,12 @@ fn pictures() {
         app(&mut h).styling = true;
         app(&mut h).go(Tab::Letters);
         shot(&mut h, "style");
+        app(&mut h).make_mark("", "Tejo", 800.0, false);
+        patterned(&mut h);
+        h.run_steps(3);
+        app(&mut h).chosen = vec![3];
+        crate::app::shut(&h.ctx.clone(), &["Points", "Corners", "Place"]);
+        shot(&mut h, "logotype");
     };
     let details = || {
         let mut h = Harness::builder().with_size([860.0, 900.0]).with_pixels_per_point(2.0).with_context_setup(crate::theme::install).wgpu().build_ui(|ui| {
@@ -1228,4 +1249,179 @@ fn weights_are_chosen_by_their_letters() {
     assert_eq!(press("Black"), [400, 700, 900]);
     assert_eq!(press("Bold"), [400, 900]);
     assert_eq!(press("All eight").len(), 8);
+}
+
+/// A logotype of these words, past the start window.
+fn logo(size: [f32; 2], theme: egui::Theme, words: &str, draws: bool) -> Harness<'static, Option<App>> {
+    let mut h = open(quiet(), size, theme, draws);
+    app(&mut h).make_mark("", words, 800.0, false);
+    h.run_steps(3);
+    h
+}
+/// A pattern on each of its first four letters.
+fn patterned(h: &mut Harness<'static, Option<App>>) {
+    let all = app(h).project.layers.get_mut(&MARK).unwrap();
+    for (l, p) in all.iter_mut().zip([Pattern { angle: 45.0, step: 40.0, ..Pattern::default() }, Pattern { of: Motif::Dots, step: 36.0, fade: 0.8, ..Pattern::default() }, Pattern { of: Motif::Waves, step: 40.0, ..Pattern::default() }, Pattern { of: Motif::Rings, step: 34.0, ..Pattern::default() }]) { l.pattern = Some(p); }
+}
+fn ink(h: &mut Harness<'static, Option<App>>) -> f64 { app(h).artwork().unwrap_or_default().iter().map(|c| c.area()).sum() }
+use gutenberg_core::{names::MARK, Motif, Pattern};
+
+#[test]
+fn a_logotype_from_the_start_window_to_its_files() {
+    let mut h = open(Settings::default(), [1280.0, 900.0], egui::Theme::Light, false);
+    press(&mut h, "Letter or logotype");
+    // Nothing to begin with yet.
+    press(&mut h, "Start drawing");
+    assert!(app(&mut h).start.is_some());
+    h.get_by_label("Letters").focus();
+    h.step();
+    h.get_by_label("Letters").type_text("Tejo");
+    h.run_steps(2);
+    press(&mut h, "Start drawing");
+    let a = app(&mut h);
+    assert!(a.start.is_none() && a.project.mark && a.tab == Tab::Draw);
+    assert_eq!((a.project.name.as_str(), a.project.layers[&MARK].len()), ("Tejo", 4));
+    // Only its own two pages, and no weights under it.
+    assert!(h.query_by_label("Kerning").is_none() && h.query_by_label("Weight ruler").is_none());
+    // A pattern on the first letter takes ink out of it.
+    let before = ink(&mut h);
+    app(&mut h).chosen = vec![0];
+    h.run_steps(3);
+    let ctx = h.ctx.clone();
+    crate::app::shut(&ctx, &["Points", "Corners", "Place", "Layer"]);
+    h.run_steps(2);
+    press(&mut h, "Pattern");
+    assert_eq!(app(&mut h).project.layers[&MARK][0].pattern, Some(Pattern::default()));
+    press(&mut h, "Dots");
+    assert_eq!(app(&mut h).project.layers[&MARK][0].pattern.unwrap().of, Motif::Dots);
+    let after = ink(&mut h);
+    assert!(after < before * 0.95 && after > before * 0.6, "{before} {after}");
+    // Two made one keep what they are filled with.
+    app(&mut h).chosen = vec![0, 1];
+    h.run_steps(2);
+    app(&mut h).deed(crate::layers::Deed::Merge(Mode::Add));
+    h.run_steps(3);
+    assert_eq!(app(&mut h).project.layers[&MARK].len(), 3);
+    assert!((ink(&mut h) - after).abs() < after * 0.01);
+    app(&mut h).go(Tab::Export);
+    h.run_steps(3);
+    assert!(h.query_by_label("Weights").is_none() && h.query_by_label("Widths").is_none());
+    for (file, starts) in [(crate::logo::File::Svg, &b"<svg"[..]), (crate::logo::File::Pdf, b"%PDF"), (crate::logo::File::Png, b"\x89PNG")] {
+        app(&mut h).art.file = file;
+        h.run_steps(2);
+        let (name, bytes) = app(&mut h).artwork_file().unwrap();
+        assert!(name.starts_with("Tejo.") && bytes.starts_with(starts), "{name}");
+    }
+}
+
+#[test]
+fn undo_goes_from_a_logotype_to_the_font_and_back() {
+    let mut h = open(quiet(), [1280.0, 900.0], egui::Theme::Light, false);
+    app(&mut h).go(Tab::Kern);
+    h.run_steps(2);
+    let font = app(&mut h).project.clone();
+    app(&mut h).make_mark("", "Ab", 700.0, false);
+    h.run_steps(3);
+    assert!(app(&mut h).letter == MARK && app(&mut h).family.as_ref().unwrap().glyphs.len() == 1);
+    for _ in 0..3 {
+        app(&mut h).undo();
+        h.run_steps(3);
+        let a = app(&mut h);
+        assert!(a.project == font && a.letter != MARK && a.family.as_ref().unwrap().glyphs.len() > 60);
+        for t in Tab::ALL { app(&mut h).go(t); h.run_steps(2); }
+        app(&mut h).redo();
+        h.run_steps(3);
+        assert!(app(&mut h).project.mark && app(&mut h).letter == MARK && Tab::MARK.contains(&app(&mut h).tab));
+    }
+    // Nothing of a logotype ends up in the font.
+    app(&mut h).undo();
+    h.run_steps(3);
+    assert!(!app(&mut h).project.layers.contains_key(&MARK) && !app(&mut h).project.edits.contains_key(&MARK));
+}
+
+#[test]
+fn drawings_come_into_a_logotype_as_layers() {
+    let mut h = logo([1280.0, 900.0], egui::Theme::Light, "", false);
+    assert!(app(&mut h).family.is_none());
+    for t in Tab::ALL { app(&mut h).go(t); h.run_steps(2); }
+    let send = |h: &mut Harness<'static, Option<App>>, name: &str, bytes: &[u8]| { app(h).files.0.send(Ok(crate::platform::Picked { name: name.into(), bytes: bytes.to_vec(), path: None })).unwrap(); h.run_steps(3); };
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 24"><path d="M0 4H20V24H0Z"/><path d="M40 4H60V24H40Z"/></svg>"#;
+    send(&mut h, "Icon.svg", svg);
+    let a = app(&mut h);
+    assert!(a.project.mark && a.project.layers[&MARK].len() == 2 && a.message.is_none(), "{:?}", a.message);
+    let b = outline::bounds(&a.artwork().unwrap()).unwrap();
+    assert!((b.height() - 700.0).abs() < 1.0 && (b.width() - 2100.0).abs() < 1.0, "{b:?}");
+    // One with nothing in it says so, and nothing is lost.
+    send(&mut h, "Empty.svg", b"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>");
+    assert!(app(&mut h).message.is_some() && app(&mut h).project.layers[&MARK].len() == 2);
+    // Saved and opened it is still a logotype.
+    let file = app(&mut h).project.save();
+    app(&mut h).sample();
+    h.run_steps(3);
+    assert!(!app(&mut h).project.mark && app(&mut h).letter != MARK);
+    send(&mut h, "Icon.gutenberg", file.as_bytes());
+    assert!(app(&mut h).project.mark && app(&mut h).letter == MARK && ink(&mut h) > 900000.0);
+    // From the start window a drawing begins a font, as before.
+    app(&mut h).begin();
+    h.run_steps(2);
+    send(&mut h, "A.svg", svg);
+    assert!(!app(&mut h).project.mark);
+}
+
+#[test]
+fn a_logotype_at_any_size_with_everything_on() {
+    for size in [[1280.0, 800.0], [820.0, 700.0], [390.0, 780.0]] {
+        let mut h = logo(size, egui::Theme::Dark, "Rio", false);
+        for (i, of) in [Motif::Stripes, Motif::Rings, Motif::Grid].into_iter().enumerate() { app(&mut h).project.layers.get_mut(&MARK).unwrap()[i].pattern = Some(Pattern { of, edge: 12.0, ..Pattern::default() }); }
+        app(&mut h).project.edges.on = true;
+        for seen in gutenberg_core::effect::KINDS { app(&mut h).project.seen = seen; h.run_steps(2); assert!(ink(&mut h) > 1000.0); }
+        for chosen in [vec![], vec![0], vec![0, 1, 2]] { app(&mut h).chosen = chosen; h.run_steps(2); }
+        app(&mut h).deed(crate::layers::Deed::One);
+        h.run_steps(3);
+        app(&mut h).go(Tab::Export);
+        h.run_steps(2);
+    }
+}
+
+/// GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app logotypes -- --ignored
+#[test]
+#[ignore = "takes pictures of logotypes, for a person to look at"]
+fn logotypes() {
+    let folder = std::env::var("GUTENBERG_SHOTS").expect("GUTENBERG_SHOTS says where to");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shot = |h: &mut Harness<'static, Option<App>>, name: &str| {
+        h.run_steps(3);
+        let i = h.render().unwrap();
+        let mut p = tiny_skia::Pixmap::new(i.width(), i.height()).unwrap();
+        p.data_mut().copy_from_slice(&i);
+        p.save_png(format!("{folder}/logo-{name}.png")).unwrap();
+    };
+    let mut h = open(Settings::default(), [1280.0, 800.0], egui::Theme::Light, true);
+    shot(&mut h, "start");
+    app(&mut h).start.as_mut().unwrap().step = crate::start::LOGO;
+    app(&mut h).start.as_mut().unwrap().logo.words = "Tejo".into();
+    shot(&mut h, "start-letters");
+    let mut h = logo([1280.0, 900.0], egui::Theme::Light, "Tejo", true);
+    shot(&mut h, "plain");
+    patterned(&mut h);
+    shot(&mut h, "patterns");
+    app(&mut h).chosen = vec![3];
+    let ctx = h.ctx.clone();
+    crate::app::shut(&ctx, &["Points", "Corners", "Place"]);
+    shot(&mut h, "one-in-hand");
+    app(&mut h).chosen = vec![2, 3];
+    shot(&mut h, "two-in-hand");
+    app(&mut h).chosen.clear();
+    app(&mut h).project.seen = gutenberg_core::Kind::Shadow;
+    shot(&mut h, "shadow");
+    app(&mut h).project.seen = gutenberg_core::Kind::Plain;
+    app(&mut h).go(Tab::Export);
+    shot(&mut h, "export");
+    let mut h = logo([1280.0, 900.0], egui::Theme::Dark, "G", true);
+    app(&mut h).project.layers.get_mut(&MARK).unwrap()[0].pattern = Some(Pattern { of: Motif::Checks, angle: 45.0, step: 60.0, edge: 14.0, ..Pattern::default() });
+    app(&mut h).chosen = vec![0];
+    shot(&mut h, "dark");
+    let mut h = logo([390.0, 780.0], egui::Theme::Light, "Rio", true);
+    patterned(&mut h);
+    shot(&mut h, "phone");
 }

@@ -109,7 +109,9 @@ impl Effects {
     }
 
     /// `stroke` is how thick the thinner strokes of this weight are.
-    pub fn on(&self, kind: Kind, s: &Shape, stroke: f64) -> Shape {
+    pub fn on(&self, kind: Kind, s: &Shape, stroke: f64) -> Shape { self.on_as(kind, s, stroke, 700.0) }
+    /// `size` says what is small enough to leave out, as for `outline::tidy`.
+    pub fn on_as(&self, kind: Kind, s: &Shape, stroke: f64, size: f64) -> Shape {
         let (left, right) = self.room(kind);
         let advance = s.advance + left + right;
         if s.outline.is_empty() || kind == Kind::Plain { return Shape { outline: s.outline.clone(), advance }; }
@@ -130,7 +132,7 @@ impl Effects {
             }
             Kind::Stencil => { let b = bridges(&outline::from_path(&p), self.bridge, self.tilt); if b.elements().is_empty() { p } else { combine(&p, &b, 1, none) } }
         };
-        let o: Outline = outline::tidy(&outline::from_path(&made), 700.0);
+        let o: Outline = outline::tidy(&outline::from_path(&made), size);
         Shape { outline: outline::map(&o, |p: Point| p + Vec2::new(left, 0.0)), advance }
     }
 }

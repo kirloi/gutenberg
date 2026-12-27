@@ -14,16 +14,25 @@ use gutenberg_core::{names, outline, Blocks, Family, Project, Wanted, WEIGHTS};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Begin { Draw, File, Blocks }
 
+/// What a logotype begins with.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum From { Letters, Draw, File }
+pub struct Logo { pub from: From, pub words: String, pub weight: f64, /// In the letters of the font that is open.
+    pub own: bool }
+/// The one page of questions about a logotype, apart from the three about a family.
+pub const LOGO: usize = 10;
+
 pub struct Start {
     /// 0 is the choice of what to do; the three steps of a new family follow.
     pub step: usize,
     pub draft: Project,
     pub begin: Begin,
+    pub logo: Logo,
     /// Letters from numbers, to show what they are.
     blocks: Option<Family>,
 }
 
-impl Start { pub fn new() -> Start { Start { step: 0, draft: Project::default(), begin: Begin::Draw, blocks: None } } }
+impl Start { pub fn new() -> Start { Start { step: 0, draft: Project::default(), begin: Begin::Draw, logo: Logo { from: From::Letters, words: String::new(), weight: 700.0, own: true }, blocks: None } } }
 
 fn blocks(p: &mut Project) {
     let b = Blocks { unicase: p.wanted == Wanted::Capitals, ..Blocks::default() };
@@ -56,8 +65,8 @@ impl App {
         let mut stay = true;
         let shut = Rect::from_min_size(pos2(room.right() - 46.0, room.top() + 10.0), vec2(36.0, 36.0));
         place(ui, "shut", shut, |ui| if icon_button(ui, Icon::Close, "Close the start window", false, true).clicked() { stay = false; });
-        if s.step == 0 { stay &= self.start_home(ui, form, &mut s); } else { stay &= self.start_steps(ui, form, &mut s); }
-        if stay && ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.over.is_none() { if s.step > 0 { s.step -= 1; } else { stay = false; } }
+        if s.step == 0 { stay &= self.start_home(ui, form, &mut s); } else if s.step == LOGO { stay &= self.start_logo(ui, form, &mut s); } else { stay &= self.start_steps(ui, form, &mut s); }
+        if stay && ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.over.is_none() { if s.step == LOGO { s.step = 0; } else if s.step > 0 { s.step -= 1; } else { stay = false; } }
         // A file that was opened meanwhile has closed it.
         if stay { self.start = Some(s); }
     }
@@ -69,12 +78,14 @@ impl App {
         place(ui, "start", Rect::from_min_max(form.min, pos2(form.right(), foot.top() - 8.0)), |ui| crate::app::scroll(ui, "start", |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(RichText::new("Gutenberg").font(bold(38.0)).color(b.ink));
-            ui.label(RichText::new("Draw the Regular. Get the family.").font(text(15.0)).color(b.quiet));
+            ui.label(RichText::new("What do you want to make?").font(text(15.0)).color(b.quiet));
             ui.add_space(20.0);
             ui.spacing_mut().item_spacing.y = 10.0;
-            if card(ui, Icon::New, "New family", "Three short questions, and you can start.", false) { s.step = 1; }
+            if card(ui, Icon::Letters, "Font family", "Draw the Regular, get every weight. Three short questions, and you can start.", false) { s.step = 1; }
+            if card(ui, Icon::Star, "Letter or logotype", "One drawing on its own, with shapes that cut and cross, and patterns. Saved as SVG, PDF or PNG.", false) { s.step = LOGO; }
+            ui.add_space(4.0);
             if card(ui, Icon::Folder, "Open", "A Gutenberg project, a Sketch, SVG or PDF drawing, or a photo of letters.", false) { platform::open(self.files.0.clone(), ui.ctx().clone()); }
-            if card(ui, Icon::Letters, "Look around the sample", "A finished alphabet to try everything on.", false) { self.sample(); stay = false; }
+            if card(ui, Icon::Search, "Look around the sample", "A finished alphabet to try everything on.", false) { self.sample(); stay = false; }
             if !self.settings.recent.is_empty() {
                 ui.add_space(4.0);
                 group_name(ui, "Opened lately");
@@ -88,6 +99,47 @@ impl App {
         place(ui, "start foot", foot, |ui| ui.horizontal(|ui| {
             if icon_word(ui, Icon::Settings, "Settings", false, true) { self.over = Some(Over::Settings(Pane::General)); }
         }));
+        stay
+    }
+
+    fn start_logo(&mut self, ui: &mut Ui, form: Rect, s: &mut Start) -> bool {
+        let b = brand(ui);
+        let mut stay = true;
+        let own = self.own_font().is_some();
+        let name = if self.project.mark { "Your font".to_string() } else { self.project.name.clone() };
+        let foot = Rect::from_min_max(pos2(form.left(), form.bottom() - 40.0), form.max);
+        let l = &mut s.logo;
+        place(ui, "logo", Rect::from_min_max(form.min, pos2(form.right(), foot.top() - 8.0)), |ui| crate::app::scroll(ui, "logo", |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.add(egui::Label::new(RichText::new("A letter or a logotype").font(bold(26.0)).color(b.ink)).wrap());
+            ui.add(egui::Label::new(RichText::new("How do you want to begin?").font(text(14.0)).color(b.quiet)).wrap());
+            ui.add_space(14.0);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            for (from, icon, name, words) in [
+                (From::Letters, Icon::Letters, "From letters", "Write one or a few. Each becomes a shape to change."),
+                (From::Draw, Icon::Pen, "Draw here", "Start on an empty page with the pen, boxes and ovals."),
+                (From::File, Icon::Folder, "Bring a drawing", "From Sketch, an SVG or a PDF, or a photo of a sketch."),
+            ] { if card(ui, icon, name, words, l.from == from) { l.from = from; } }
+            if l.from == From::Letters {
+                ui.add_space(4.0);
+                field(ui, "Letters", &mut l.words, "G, or a whole name");
+                fader(ui, "Weight", &format!("{:.0}", l.weight), &mut l.weight, 200.0..=900.0, 700.0, 34.0);
+                l.weight = l.weight.round();
+                if own { heading(ui, "Whose letters?"); choice(ui, &mut l.own, &[(true, &name), (false, "Inter")]); }
+            }
+        }));
+        let (mut back, mut on) = (false, false);
+        place(ui, "logo foot", foot, |ui| ui.horizontal(|ui| {
+            back = button(ui, "Back", true).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| on = primary(ui, if l.from == From::File { "Choose the drawing" } else { "Start drawing" }, l.from != From::Letters || !l.words.trim().is_empty()).clicked());
+        }));
+        if back { s.step = 0; }
+        if on {
+            let l = &s.logo;
+            self.make_mark("", if l.from == From::Letters { &l.words } else { "" }, l.weight, l.own);
+            if l.from == From::File { platform::open(self.files.0.clone(), ui.ctx().clone()); }
+            stay = false;
+        }
         stay
     }
 
@@ -184,7 +236,14 @@ impl App {
                 floating(ui.painter(), t, &b);
                 rows(ui, t.shrink(t.width() * 0.08), &["ABCDEFG", "abcdefg", "1234567"], |ui, w, _| line(ui, f, w, 400.0, 0.0, b.ink));
             }
-            1 => drawn(ui, f, inner, &b),
+            LOGO if s.logo.from == From::Letters => {
+                let own = self.own_font().filter(|_| s.logo.own).unwrap_or(f);
+                let words = if s.logo.words.trim().is_empty() { "G" } else { s.logo.words.trim() };
+                let t = Rect::from_center_size(inner.center(), vec2(inner.width(), inner.height().min(inner.width())));
+                place(ui, "logo art", t, |ui| line(ui, own, words, s.logo.weight, 1.0, b.ink));
+            }
+            LOGO if s.logo.from == From::File => { place(ui, "logo art", Rect::from_center_size(inner.center(), vec2(inner.width(), inner.width() * 0.6)), |ui| line(ui, f, "SVG", 800.0, 1.0, b.ink)); }
+            1 | LOGO => drawn(ui, f, inner, &b),
             2 => {
                 let name = if s.draft.name.trim().is_empty() { "Untitled" } else { s.draft.name.trim() };
                 let set = match s.draft.wanted { Wanted::Capitals => ["ABCDEFGHIJ", "KLMNOPQR", "STUVWXYZ", "0123456789"], Wanted::Basic => ["ABCDEFGHIJ", "abcdefghijkl", "mnopqrstuv", "0123456789"], Wanted::Accents => ["ABCDEFGHIJ", "abcdefghijkl", "ãçéíõúàê", "0123456789"] };

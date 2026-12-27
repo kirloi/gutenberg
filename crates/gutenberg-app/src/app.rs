@@ -19,6 +19,8 @@ pub enum Tab { Letters, Draw, Kern, Family, Test, Export }
 
 impl Tab {
     pub const ALL: [Tab; 6] = [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family, Tab::Test, Tab::Export];
+    /// What there is to do for a logotype.
+    pub const MARK: [Tab; 2] = [Tab::Draw, Tab::Export];
     pub fn title(self) -> &'static str { ["Letters", "Draw", "Kerning", "Family", "Test", "Export"][self as usize] }
     pub fn icon(self) -> Icon { [Icon::Letters, Icon::Points, Icon::Kern, Icon::Weight, Icon::Page, Icon::Export][self as usize] }
 }
@@ -107,6 +109,11 @@ pub struct App {
     pub loose: Vec<BezPath>,
     pub loose_names: String,
     pub test: crate::paper::Test,
+    /// How a logotype is saved, and the font its letters come from.
+    pub art: crate::logo::Art,
+    pub cast: Option<Family>,
+    /// Letters to add to it, and how heavy.
+    pub more: (String, f64),
     pub what: What,
     pub format: Format,
     /// Where the drawing came from, and when it was last read.
@@ -135,7 +142,7 @@ impl App {
         let mut app = App {
             start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, join: String::new(), photo: None, styling: false, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
-            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
+            editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), art: Default::default(), cast: None, more: (String::new(), 700.0), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
             past: vec![], future: vec![], settled: Project::default(), files: channel(), saved: channel(), settings,
         };
         app.sample();
@@ -167,6 +174,8 @@ impl App {
         let (stem, kind) = f.name.rsplit_once('.').map(|(a, b)| (a.to_string(), b.to_lowercase())).unwrap_or((f.name.clone(), String::new()));
         let again = self.source_name == f.name;
         let result = match kind.as_str() {
+            // Into the logotype that is open, unless something else was asked for in the start window.
+            "sketch" | "svg" | "pdf" if self.project.mark && self.start.is_none() => (match kind.as_str() { "sketch" => sketch::read(&f.bytes), "svg" => sheet::read_svg(&f.bytes), _ => sheet::read_pdf(f.bytes.clone()) }).and_then(|d| self.bring_into_mark(d)),
             "sketch" => sketch::read(&f.bytes).map(|d| {
                 // A new drawing is a new font; the same file read again keeps every decision.
                 if !again && !d.letters.is_empty() {
@@ -177,7 +186,7 @@ impl App {
             }),
             "svg" | "pdf" => (if kind == "svg" { sheet::read_svg(&f.bytes) } else { sheet::read_pdf(f.bytes.clone()) }).map(|mut d| {
                 // These come in pieces, so they add to the font that is open, unless that is only the sample.
-                if self.is_sample() || self.project.is_blank() { self.make_room(&stem); self.fresh(); }
+                if self.is_sample() || self.project.is_blank() || self.project.mark { self.make_room(&stem); self.fresh(); }
                 // A.svg is an A.
                 if let (Some(ch), true) = (names::to_char(&stem), d.letters.is_empty()) {
                     let path = d.loose.drain(..).flat_map(|p| p.elements().to_vec()).collect();
@@ -199,7 +208,7 @@ impl App {
 
     /// A drawing goes into the family just begun, with what was decided about it, or else into a new one.
     pub fn make_room(&mut self, name: &str) {
-        if !self.project.is_blank() { self.project = self.new_project(); }
+        if !self.project.is_blank() || self.project.mark { self.project = self.new_project(); }
         if matches!(self.project.name.as_str(), "" | "Untitled") { self.project.name = name.into(); }
     }
 
@@ -300,6 +309,7 @@ impl App {
         });
         if undo { self.undo(); }
         if redo { self.redo(); }
+        self.keep_to_mark();
         self.check(ctx);
         self.project.follow(&self.built);
         // One step per gesture, not one per pixel of a drag.
@@ -325,8 +335,8 @@ impl App {
         self.settle_weight();
     }
 
-    pub fn undo(&mut self) { if let Some(p) = self.past.pop() { self.future.push(std::mem::replace(&mut self.project, p)); self.settled = self.project.clone(); } }
-    pub fn redo(&mut self) { if let Some(p) = self.future.pop() { self.past.push(std::mem::replace(&mut self.project, p)); self.settled = self.project.clone(); } }
+    pub fn undo(&mut self) { if let Some(p) = self.past.pop() { self.future.push(std::mem::replace(&mut self.project, p)); self.settled = self.project.clone(); self.keep_to_mark(); } }
+    pub fn redo(&mut self) { if let Some(p) = self.future.pop() { self.past.push(std::mem::replace(&mut self.project, p)); self.settled = self.project.clone(); self.keep_to_mark(); } }
 
     pub fn files_out(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
         let f = self.family.as_ref().ok_or("There are no letters yet.")?;

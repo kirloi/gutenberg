@@ -137,18 +137,37 @@ pub(crate) fn combine(a: &BezPath, b: &BezPath, op: i64, notes: &mut Vec<String>
     let apart = ra.x1 < rb.x0 || rb.x1 < ra.x0 || ra.y1 < rb.y0 || rb.y1 < ra.y0;
     if apart { return match op { 1 => a.clone(), 2 => BezPath::new(), _ => both() }; }
     let op = match op { 0 => BinaryOp::Union, 1 => BinaryOp::Difference, 2 => BinaryOp::Intersection, _ => BinaryOp::Xor };
-    match binary_op(a, b, FillRule::EvenOdd, op) {
-        Ok(c) => c.contours().fold(BezPath::new(), |mut s, c| { s.extend(c.path.elements().iter().copied()); s }),
-        Err(_) => { notes.push("two shapes couldn’t be combined. Flatten them in Sketch.".into()); both() }
+    match cross(a, b, FillRule::EvenOdd, op) {
+        Some(c) => c,
+        None => { notes.push("two shapes couldn’t be combined. Flatten them in Sketch.".into()); both() }
     }
 }
 
 /// What a path covers, without the lines inside it where it lies over itself.
 pub(crate) fn whole(path: &BezPath) -> BezPath {
-    match binary_op(path, &BezPath::new(), FillRule::NonZero, BinaryOp::Union) {
-        Ok(c) => c.contours().fold(BezPath::new(), |mut s, c| { s.extend(c.path.elements().iter().copied()); s }),
-        Err(_) => path.clone(),
-    }
+    cross(path, &BezPath::new(), FillRule::NonZero, BinaryOp::Union).unwrap_or_else(|| path.clone())
+}
+
+/// Linesweeper gives up on some shapes, now and then with a panic, which would take the app and everything not
+/// saved with it. It goes through them from top to bottom, and trips over edges that nearly run along: so then on
+/// a clean grid, and after that turned, it works.
+fn cross(a: &BezPath, b: &BezPath, rule: FillRule, op: BinaryOp) -> Option<BezPath> {
+    [(0.0, 0.0, false), (0.0, 0.0, true), (0.37, 0.0, true), (1.13, 0.011, true)].into_iter().find_map(|(turn, off, clean)| {
+        let to = Affine::rotate(turn);
+        let (a, b) = if !clean { (a.clone(), b.clone()) } else { (to * on_grid(a), to * Affine::translate((off, off * 0.7)) * on_grid(b)) };
+        let c = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| binary_op(&a, &b, rule, op).ok())).ok()??;
+        let c = c.contours().fold(BezPath::new(), |mut s, c| { s.extend(c.path.elements().iter().copied()); s });
+        Some(if turn == 0.0 { c } else { on_grid(&(to.inverse() * c)) })
+    })
+}
+
+/// Points on whole 512ths of a unit, which is finer than anyone sees and leaves no line that is almost level.
+pub(crate) fn on_grid(p: &BezPath) -> BezPath {
+    let r = |q: Point| Point::new((q.x * 512.0).round() / 512.0, (q.y * 512.0).round() / 512.0);
+    p.elements().iter().map(|e| match *e {
+        kurbo::PathEl::MoveTo(a) => kurbo::PathEl::MoveTo(r(a)), kurbo::PathEl::LineTo(a) => kurbo::PathEl::LineTo(r(a)), kurbo::PathEl::QuadTo(a, b) => kurbo::PathEl::QuadTo(r(a), r(b)),
+        kurbo::PathEl::CurveTo(a, b, c) => kurbo::PathEl::CurveTo(r(a), r(b), r(c)), kurbo::PathEl::ClosePath => kurbo::PathEl::ClosePath,
+    }).collect()
 }
 
 /// "{0.5, 1}"

@@ -59,14 +59,15 @@ impl App {
             if !phone { if primary(ui, "Export", self.family.is_some()).clicked() { self.go(Tab::Export); } divide(ui); }
             if icon_button(ui, Icon::Settings, "Settings  Ctrl ,", false, true).clicked() { self.over = Some(Over::Settings(Pane::General)); }
             // Beside the pages the family has its own place, at the top of the list.
-            if phone && icon_button(ui, Icon::Weight, "Family: name, letters, weights", false, true).clicked() { self.over = Some(Over::Family); }
+            if phone && !self.project.mark && icon_button(ui, Icon::Weight, "Family: name, letters, weights", false, true).clicked() { self.over = Some(Over::Family); }
         });
         if !phone {
             let words = all.width() > 900.0;
+            let pages: &[Tab] = if self.project.mark { &Tab::MARK } else { &Tab::ALL[..5] };
             let w = if words { 96.0 } else { 40.0 };
-            let r = Rect::from_center_size(bar.center(), vec2(w * 5.0 + 4.0, 36.0));
+            let r = Rect::from_center_size(bar.center(), vec2(w * pages.len() as f32 + 4.0, 36.0));
             ui.painter().rect_filled(r, ROUND + 2.0, b.tile);
-            for (i, t) in [Tab::Letters, Tab::Draw, Tab::Kern, Tab::Family, Tab::Test].into_iter().enumerate() {
+            for (i, &t) in pages.iter().enumerate() {
                 let c = Rect::from_min_size(r.min + vec2(2.0 + i as f32 * w, 2.0), vec2(w, 32.0));
                 let resp = ui.interact(c, egui::Id::unique(("page", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let on = self.tab == t;
@@ -95,7 +96,7 @@ impl App {
                 self.ruler(ui, r);
             } else { all.max.y -= 8.0; }
             // Letters needs no second part; the others share the height by what they need.
-            let share = match self.tab { Tab::Letters => 1.0, Tab::Draw => 0.6, Tab::Kern if self.all_weights => 0.62, Tab::Kern => 0.44, Tab::Family | Tab::Test => 0.56, Tab::Export => 0.32 };
+            let share = match self.tab { Tab::Letters => 1.0, Tab::Draw => 0.6, Tab::Kern if self.all_weights => 0.62, Tab::Kern => 0.44, Tab::Family | Tab::Test => 0.56, Tab::Export if self.project.mark => 0.44, Tab::Export => 0.32 };
             let stage = Rect::from_min_size(all.min, vec2(all.width(), all.height() * share));
             let side = Rect::from_min_max(pos2(all.left() + 10.0, stage.bottom() + 10.0), pos2(all.right() - 10.0, all.bottom()));
             self.stage(ui, stage, side, true);
@@ -144,7 +145,7 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         let b = brand(ui);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change the family"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if self.project.mark { "Name the logotype" } else { "Change the family" }));
         ui.painter().rect_filled(r, ROUND, if resp.hovered() { b.tile_hover } else { b.tile });
         let mark = Rect::from_min_size(r.min + vec2(6.0, 6.0), vec2(32.0, 32.0));
         ui.painter().rect_filled(mark, ROUND, b.solid_red);
@@ -153,11 +154,13 @@ impl App {
         let n = self.project.weights.len();
         let p = ui.painter().with_clip_rect(r.shrink(4.0));
         p.text(pos2(mark.right() + 9.0, r.top() + 14.0), Align2::LEFT_CENTER, &self.project.name, semi(13.5), b.ink);
-        p.text(pos2(mark.right() + 9.0, r.top() + 31.0), Align2::LEFT_CENTER, format!("{}{}", if n == 1 { crate::app::weight_name(self.project.weights[0] as f64) } else { format!("{n} weights") }, if self.project.widths { ", 3 widths" } else { "" }), text(12.0), b.quiet);
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.over = Some(Over::Family); }
+        p.text(pos2(mark.right() + 9.0, r.top() + 31.0), Align2::LEFT_CENTER, if self.project.mark { "Letter or logotype".into() } else { format!("{}{}", if n == 1 { crate::app::weight_name(self.project.weights[0] as f64) } else { format!("{n} weights") }, if self.project.widths { ", 3 widths" } else { "" }) }, text(12.0), b.quiet);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { if self.project.mark { self.go(Tab::Export); } else { self.over = Some(Over::Family); } }
         ui.spacing_mut().item_spacing.y = 2.0;
         if !self.loose.is_empty() || self.photo.is_some() { return; }
         ui.add_space(8.0);
+        // Its file is chosen on the right, and it has no weights or widths.
+        if self.project.mark && self.tab == Tab::Export { return; }
         match self.tab {
             Tab::Letters => {
                 ui.add(egui::TextEdit::singleline(&mut self.find).hint_text("Find a letter").margin(egui::Margin { left: 30, right: 8, top: 7, bottom: 7 }).desired_width(f32::INFINITY)).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Find a letter"));
@@ -193,6 +196,7 @@ impl App {
                         egui::ScrollArea::vertical().id_salt("layers").max_height(most).auto_shrink([false, true]).show(ui, |ui| self.layer_list(ui));
                         ui.add_space(8.0);
                     }
+                    if self.project.mark { return self.add_letters(ui); }
                     if !fold(ui, "Letters", "Letters", None) { return; }
                 }
                 let r = ui.available_rect_before_wrap();
@@ -212,6 +216,7 @@ impl App {
     }
 
     pub fn go(&mut self, t: Tab) {
+        let t = if self.project.mark && !Tab::MARK.contains(&t) { Tab::Draw } else { t };
         self.tab = t;
         if t == Tab::Family { self.seen[0] = true; }
         // The drawing is the Regular, so that is where drawing begins when the family has no Regular to look at.
@@ -230,6 +235,7 @@ impl App {
             Tab::Kern => self.kerning(ui, stage, side, phone),
             Tab::Family => self.weights(ui, stage, side),
             Tab::Test => self.testing(ui, stage, side),
+            Tab::Export if self.project.mark => self.artwork_page(ui, stage, side),
             Tab::Export => self.export(ui, stage, side, phone),
         }
         self.upright(was);
@@ -237,8 +243,9 @@ impl App {
 
     fn thumb_bar(&mut self, ui: &mut Ui, r: Rect) {
         let b = brand(ui);
-        let w = r.width() / Tab::ALL.len() as f32;
-        for (i, t) in Tab::ALL.into_iter().enumerate() {
+        let pages: &[Tab] = if self.project.mark { &Tab::MARK } else { &Tab::ALL };
+        let w = r.width() / pages.len() as f32;
+        for (i, &t) in pages.iter().enumerate() {
             let c = Rect::from_min_size(pos2(r.left() + i as f32 * w, r.top()), vec2(w, r.height()));
             let resp = ui.interact(c, egui::Id::unique(("tab", i)), Sense::click());
             let on = self.tab == t;

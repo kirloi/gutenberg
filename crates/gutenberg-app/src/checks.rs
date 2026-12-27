@@ -25,7 +25,7 @@ impl App {
         }
         if self.checks.seen == Some(self.round) || ctx.input(|i| i.pointer.any_down()) || self.project != self.built { return; }
         self.checks.seen = Some(self.round);
-        self.checks.finds = self.family.as_ref().map(|f| check::look(&self.project, f)).unwrap_or_default();
+        self.checks.finds = self.family.as_ref().filter(|_| !self.project.mark).map(|f| check::look(&self.project, f)).unwrap_or_default();
     }
 
     /// Every letter's.

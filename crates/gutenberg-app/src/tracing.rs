@@ -67,12 +67,12 @@ impl App {
             toggle(ui, "Show the photo", "", &mut t.seen);
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                go = primary(ui, "Name the letters", n > 0).clicked();
+                if self.project.mark { one = primary(ui, "Put it in the logotype", n > 0).clicked(); } else { go = primary(ui, "Name the letters", n > 0).clicked(); }
                 leave = button(ui, "Leave it", true).clicked();
             });
             ui.add_space(4.0);
             let c = self.letter;
-            one = button(ui, &format!("Put it all in {}", gutenberg_core::names::label(c)), n > 0).on_hover_text("As a layer of the letter that is open.").clicked();
+            if !self.project.mark { one = button(ui, &format!("Put it all in {}", gutenberg_core::names::label(c)), n > 0).on_hover_text("As a layer of the letter that is open.").clicked(); }
         }));
         if go {
             let t = self.photo.take().unwrap();

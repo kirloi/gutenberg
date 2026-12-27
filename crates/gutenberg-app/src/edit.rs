@@ -69,6 +69,8 @@ pub struct Lines {
     /// What each line is called, or nothing where names are left out.
     pub names: &'static [&'static str],
     pub under: Outline,
+    /// How dark that is: in a logotype it is the thing itself, and not only a shade.
+    pub dark: f32,
     pub cuts: bool,
     /// Whether keys are for the page: not while a window is over it or a path is being drawn.
     pub keys: bool,
@@ -583,7 +585,7 @@ impl Editor {
         self.boxed = lines.boxes;
         self.keeps = lines.keeps;
         let resp = ui.interact(area, egui::Id::unique("points"), Sense::click_and_drag());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("The points of {}", self.ch)));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("The points of {}", gutenberg_core::names::label(self.ch))));
         if self.view.is_none() {
             if let Some(bx) = outline::bounds(&self.outline).into_iter().chain(outline::bounds(&lines.under)).reduce(|a, b| a.union(b)).or(Some(KRect::new(0.0, 0.0, 560.0, 700.0))) {
                 let tall = lines.at.iter().fold(bx, |r, &y| r.union_pt(Point::new(r.x0, y)));
@@ -860,7 +862,7 @@ impl Editor {
         for x in [advance.0, advance.1] { p.vline(to(Point::new(x, 0.0)).x, area.y_range(), quiet); }
         let o = to(Point::ZERO) - area.min;
         let page = gutenberg_core::kurbo::Affine::new([k, 0.0, 0.0, -k, o.x as f64, o.y as f64]);
-        draw::fill(&p, area, &(page * outline::path(&lines.under)), b.ink.gamma_multiply(0.18));
+        draw::fill(&p, area, &(page * outline::path(&lines.under)), b.ink.gamma_multiply(lines.dark));
         let mut covers = outline::softened(&self.outline.iter().zip(self.owner.iter().copied().chain(std::iter::repeat(0))).filter(|c| self.layers.is_empty() || !self.body.iter().any(|b| b.0 == c.1)).map(|c| c.0.clone()).collect::<Outline>());
         covers.extend(self.body.iter().flat_map(|b| b.1.clone()));
         draw::fill(&p, area, &(page * outline::path(&covers)), if lines.cuts { b.red.gamma_multiply(0.16) } else { b.ink.gamma_multiply(if lines.under.is_empty() { 0.2 } else { 0.07 }) });

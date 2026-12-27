@@ -233,9 +233,11 @@ pub fn tidy(outline: &[Contour], size: f64) -> Outline {
     let mut clean: Outline = outline.iter().map(|c| fuse(&split_extremes(&weld(c, small)), size * 0.0025)).filter(|c| c.len() >= 2 && c.area().abs() > small * size).collect();
     // How many others a contour sits in tells whether it is a hole.
     let flats: Vec<_> = clean.iter().map(|c| c.flat(8)).collect();
+    // Measured once each: a pattern has thousands of them.
+    let sizes: Vec<(f64, Rect)> = clean.iter().map(|c| (c.area().abs(), c.bounds())).collect();
     let depth: Vec<usize> = (0..clean.len()).map(|i| {
         let p = clean[i].seg(0).eval(0.5);
-        (0..clean.len()).filter(|&j| j != i && clean[j].area().abs() > clean[i].area().abs() && inside(&flats[j], p)).count()
+        (0..clean.len()).filter(|&j| { let (a, b) = sizes[j]; j != i && a > sizes[i].0 && p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1 && inside(&flats[j], p) }).count()
     }).collect();
     for (c, d) in clean.iter_mut().zip(depth) {
         if (c.area() > 0.0) != (d % 2 == 0) { *c = c.reversed(); }

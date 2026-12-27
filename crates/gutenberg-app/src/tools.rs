@@ -145,11 +145,13 @@ impl App {
         if !phone {
             // From letter to letter without leaving the page.
             let c = self.letter;
+            if !self.project.mark {
             let mid = Rect::from_min_size(pos2((left.left() + tools + 10.0).min(left.right() + 6.0).max(r.center().x - step / 2.0).min(left.right() + 6.0), r.top()), vec2(step, r.height()));
             for (by, x, word, icon) in [(-1, mid.left(), "Previous letter", Icon::Left), (1, mid.right() - 32.0, "Next letter", Icon::Right)] { if place(ui, word, Rect::from_min_size(pos2(x, mid.top()), vec2(32.0, 32.0)), |ui| icon_button(ui, icon, word, false, true).clicked()) { self.turn_to(self.next_letter(by)); } }
             let name = names::of(c);
             let words = if step < 200.0 || names::is_form(c) { names::label(c) } else if name.chars().count() > 1 && !name.starts_with("uni") { format!("{c}   {name}") } else { format!("{c}   U+{:04X}", c as u32) };
             ui.painter().text(mid.center(), Align2::CENTER_CENTER, words, medium(13.0), b.ink);
+            }
             place(ui, "view", Rect::from_min_max(pos2(r.right() - views, r.top()), r.max), |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let some = self.editor.is_some();
@@ -188,7 +190,7 @@ impl App {
             let hit = if self.chosen.is_empty() { l.on && l.mode != Mode::Guide } else { self.chosen.contains(&i) };
             let Some([x, y]) = hit.then(|| self.finished(l)).as_ref().and_then(halves) else { new.push(l.clone()); continue };
             half.push(new.len() + 1);
-            for (o, name) in [(x, l.name.clone()), (y, format!("{} half", l.name))] { new.push(Layer { on: true, ..Layer::new(name, &o, l.mode) }); }
+            for (o, name) in [(x, l.name.clone()), (y, format!("{} half", l.name))] { new.push(Layer { on: true, pattern: l.pattern, ..Layer::new(name, &o, l.mode) }); }
         }
         if half.is_empty() { return false; }
         if bare { self.project.bare.insert(c); }

@@ -30,6 +30,7 @@ Every button that changes points is a `Do` in `edit.rs`. With the pointer on one
 
 ```sh
 GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app pictures -- --ignored
+GUTENBERG_SHOTS=folder cargo test --release -p gutenberg-app logotypes -- --ignored
 ```
 
 and say how long a frame takes while something is pulled:
@@ -108,6 +109,14 @@ Joined letters begin as a layer for each letter. In the other weights they are m
 ## Versions
 
 `effect.rs` makes the outline, inline, shadow, 3D and stencil versions from finished letters by cutting and joining shapes, so the points differ from weight to weight. That is why only the plain version can be a variable font, and why `Family::at` works them out one weight at a time and remembers them: a letter is made again only when its plain outline or the numbers changed. `Family::advance` says how wide a letter is without making it. Kerning is the plain family’s, since the room a version needs is added to both sides of the white between letters.
+
+## Logotypes and patterns
+
+A logotype is a project with `mark` on. It has one drawing, kept under a character of its own (`names::MARK`), so layers, points, undo and the file work as they do for a letter. `Family::rebuild` sends it to `rebuild_mark`, which makes no weights, space or kerning, and keeps small shapes that a letter would lose as specks (`FINE`). `App::keep_to_mark` runs every frame and after undo, so a logotype is never seen on a page for fonts, or the other way round. `logo.rs` has what only it has in the window, and `mark.rs` writes the artwork.
+
+`pattern.rs` fills a layer. The layer keeps its solid shape (`Layer::solid`), which is what is edited and picked, and `Layer::shape` puts the pattern on. It is measured from the middle of the layer, so it goes along when the layer is moved. Patterns are only for logotypes, because the many small shapes would not match from weight to weight. Versions of a very fine pattern take from seconds to a minute, so `Family::takes` refuses those and the window says why. Those that only take a moment wait until a pull on the page ends (`Family::quick`).
+
+Joining shapes can fail inside linesweeper on some nearly upright edges. `sketch::cross` catches that and tries again on a grid and then turned a little, where the same edges are no longer a problem.
 
 ## Details
 

@@ -71,6 +71,8 @@ impl App {
     /// The layers in hand put together, in the place and with the name of the lowest.
     pub fn merged(&self, mode: Mode) -> outline::Outline {
         let Some(all) = self.project.layers.get(&self.letter) else { return vec![] };
+        // Of a logotype everything counts, and what fills its layers too.
+        if self.project.mark { return family::merge_as(&self.chosen.iter().map(|&i| outline::tidy(&all[i].shape(), family::FINE)).collect::<Vec<_>>(), mode, family::FINE); }
         family::merge(&self.chosen.iter().map(|&i| outline::tidy(&self.finished(&all[i]), 1000.0)).collect::<Vec<_>>(), mode)
     }
     fn combine(&mut self, mode: Mode) {
@@ -78,18 +80,19 @@ impl App {
         if made.is_empty() { self.message = Some("Nothing would be left of these. Lay them over each other first.".into()); return; }
         let Some(all) = self.project.layers.get_mut(&self.letter) else { return };
         let l = &mut all[self.chosen[0]];
-        (l.line, l.grow, l.tie) = (None, 0.0, None);
+        (l.line, l.grow, l.pattern, l.tie) = (None, 0.0, None, None);
         l.set(&made);
         for &i in self.chosen[1..].iter().rev() { all.remove(i); }
         self.chosen.truncate(1);
     }
 
-    /// What a layer covers. A line's edge takes work to find, so it is found once and kept.
+    /// What a layer covers, before any pattern: it is taken by the gaps in it too. A line's edge takes work to
+    /// find, so it is found once and kept.
     pub fn finished(&self, l: &Layer) -> outline::Outline {
-        if l.line.is_none() && l.grow == 0.0 { return l.shape(); }
+        if l.line.is_none() && l.grow == 0.0 { return l.solid(); }
         let mut kept = self.shapes.borrow_mut();
         if let Some(i) = kept.iter().position(|k| k.0.path == l.path && k.0.corners == l.corners && k.0.line == l.line && k.0.grow == l.grow) { return kept[i].1.clone(); }
-        let o = l.shape();
+        let o = l.solid();
         if kept.len() > 40 { kept.remove(0); }
         kept.push((l.clone(), o.clone()));
         o
@@ -183,7 +186,7 @@ impl App {
             let c = self.letter;
             let all: Vec<Layer> = if self.chosen.is_empty() { self.editor.as_ref().filter(|e| e.end == 1 && !e.outline.is_empty()).map(|e| Layer::new("Shape", &e.outline, Mode::Add)).into_iter().collect() } else { self.chosen.iter().filter_map(|&i| self.project.layers.get(&c)?.get(i).cloned()).collect() };
             if all.is_empty() { return; }
-            let svg = picture(&all.iter().map(|l| self.finished(l)).collect::<Vec<_>>());
+            let svg = picture(&all.iter().map(|l| if l.pattern.is_some() { l.shape() } else { self.finished(l) }).collect::<Vec<_>>());
             ui.ctx().copy_text(svg.clone());
             self.clip = (svg, all);
             if cut { if self.chosen.is_empty() { self.project.drop_drawing(c); } else { self.deed(Deed::Remove); } }
@@ -196,7 +199,9 @@ impl App {
             self.weight = 400.0;
             let from = self.project.layers.get(&self.letter).map_or(0, Vec::len);
             let n = new.len();
-            for l in new { self.add_layer(l); }
+            // A pattern has no other weights, so a font has none.
+            if !self.project.mark && new.iter().any(|l| l.pattern.is_some()) { self.message = Some("Pasted without its pattern: those are only for logotypes.".into()); }
+            for l in new { self.add_layer(if self.project.mark { l } else { Layer { pattern: None, ..l } }); }
             self.chosen = (from..from + n).collect();
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D)) { self.deed(Deed::Twice); }
@@ -236,15 +241,20 @@ impl App {
         // Shown under the points when the finished letter is more than what is being edited.
         let same_size = self.project.width == 1.0 && self.project.contrast == 1.0;
         let dressed = layers > 0 || self.project.serifs_of(c).on || self.project.traps_of(c).on || self.project.edges_of(c).on;
-        let whole = |e: usize| g.as_ref().map(|g| outline::map(&g.masters[e].outline, |p| Point::new(p.x - g.shift[e], p.y))).unwrap_or_default();
-        let under = match end { Some(e) if g.is_some() && dressed && (e != 1 || same_size) => whole(e), _ => ghost.as_ref().map(|s| s.outline.clone()).unwrap_or_default() };
+        let logo = self.project.mark;
+        // A version that takes long to make waits until what is pulled on the page is let go.
+        let pulls = ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin().is_some_and(|p| stage.contains(p)));
+        let waits = pulls && self.family.as_ref().is_some_and(|f| !f.quick(f.kind));
+        let art = if !logo { vec![] } else if waits { g.as_ref().map(|g| g.masters[1].outline.clone()).unwrap_or_default() } else { self.artwork().unwrap_or_default() };
+        let whole = |e: usize| if logo { art.clone() } else { g.as_ref().map(|g| outline::map(&g.masters[e].outline, |p| Point::new(p.x - g.shift[e], p.y))).unwrap_or_default() };
+        let under = match end { Some(e) if g.is_some() && dressed && (e != 1 || same_size) || logo && e == 1 && g.is_some() => whole(e), _ => ghost.as_ref().map(|s| s.outline.clone()).unwrap_or_default() };
         let mode = self.chosen.first().and_then(|&i| self.project.layers.get(&c)?.get(i)).map(|l| l.mode);
         // Keys are for what is being drawn until it is done, and Escape is for the tool.
         let picks = matches!(self.tool, Tool::Select | Tool::Corner);
         let free = self.over.is_none() && self.pen.is_empty() && self.begun.is_none() && (self.tool == Tool::Select || !ui.input(|i| i.key_pressed(egui::Key::Escape)));
         // One shape alone goes up to where letters like this one end.
         let top = if !c.is_lowercase() { m.cap } else if "bdfhklþß".contains(c) { m.ascender } else { m.x_height };
-        let lines = Lines { keys: free, at: vec![m.descender.round(), 0.0, m.x_height, m.cap, m.ascender], under, cuts: mode == Some(Mode::Cut), soften: self.tool == Tool::Corner, boxes: self.tool == Tool::Select, peek: self.trial.take().filter(|_| end == Some(1)),
+        let lines = Lines { dark: if logo { 0.62 } else { 0.18 }, keys: free, at: vec![m.descender.round(), 0.0, m.x_height, m.cap, m.ascender], under, cuts: mode == Some(Mode::Cut), soften: self.tool == Tool::Corner, boxes: self.tool == Tool::Select, peek: self.trial.take().filter(|_| end == Some(1)),
             names: if self.settings.names && !phone { &["Descender", "Baseline", "x-height", "Capitals", "Ascender"] } else { &[] }, snap: self.settings.snap, keeps: self.settings.keeps, paper: self.settings.paper, leap: self.settings.leap };
         // Space shows the letter alone, as it will be printed. A button gone to with Tab keeps the key to itself.
         let focus = ui.memory(|m| m.focused());
@@ -315,7 +325,7 @@ impl App {
             }
         }
         // At the foot of the page: the space the letter has at each side, and its width.
-        if !alone && picks && g.as_ref().is_some_and(|g| !g.built) {
+        if !alone && !logo && picks && g.as_ref().is_some_and(|g| !g.built) {
             // Always in the same place: under a pointer that pulls a number, nothing should move.
             let bar = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - 30.0), vec2(300f32.min(stage.width() - 16.0), 42.0));
             let _ = ui.interact(bar, egui::Id::unique("room bar"), Sense::click_and_drag());
@@ -323,10 +333,10 @@ impl App {
             place(ui, "room", bar.shrink(5.0), |ui| self.room_numbers(ui, c));
         }
         if phone && !alone {
-            for (by, x, word, icon) in [(-1, stage.left() + 26.0, "Previous letter", Icon::Left), (1, stage.right() - 26.0, "Next letter", Icon::Right)] {
+            if !logo { for (by, x, word, icon) in [(-1, stage.left() + 26.0, "Previous letter", Icon::Left), (1, stage.right() - 26.0, "Next letter", Icon::Right)] {
                 let r = Rect::from_center_size(pos2(x, stage.top() + 74.0), vec2(36.0, 36.0));
                 if place(ui, word, r, |ui| icon_button(ui, icon, word, false, true).clicked()) { self.turn_to(self.next_letter(by)); }
-            }
+            } }
             let r = Rect::from_min_size(stage.min + vec2(8.0, 6.0), vec2(stage.width() - 16.0, 44.0));
             let _ = ui.interact(r, egui::Id::unique("tool panel"), Sense::click_and_drag());
             floating(ui.painter(), r, &b);

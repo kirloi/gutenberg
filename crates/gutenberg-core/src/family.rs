@@ -8,6 +8,7 @@ use crate::heights::refit;
 use crate::kerning::Kerning;
 use crate::names;
 use crate::outline::{self, Contour, Corners, Hands, Ink, Outline};
+use crate::pattern::Pattern;
 use crate::shape::{self, Line};
 use crate::sketch::{Drawing, Drawings};
 use crate::weight::{self, median, weigh, Metrics, Recipe, Trim, HEAVY, SAME, THIN};
@@ -17,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const UPM: f64 = 1000.0;
 const CAP: f64 = 700.0;
+/// In place of a capital's height where dots of a few units count, as in the patterns of a logotype.
+pub const FINE: f64 = 100.0;
 
 /// Name, number, and how much of a full stem change it takes (0 at Regular, 1 at either end).
 pub const WEIGHTS: [(&str, u16, f64); 8] = [
@@ -43,6 +46,9 @@ pub struct Side { pub left: f64, pub right: f64 }
 pub struct Project {
     pub name: String,
     pub designer: String,
+    /// One letter or logotype on its own, drawn under `names::MARK`, and no font at all.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mark: bool,
     /// The drawings, as SVG paths in page units with y up, and the artboard's bottom and height.
     pub letters: BTreeMap<char, Letter>,
     /// The stem at each end, as a share of the Regular's.
@@ -138,13 +144,16 @@ pub struct Layer {
     /// Larger all around by this much, or smaller.
     #[serde(skip_serializing_if = "is_zero")]
     pub grow: f64,
+    /// What it is filled with, when that isn't solid ink. Only in logotypes: a pattern has no other weights.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<Pattern>,
     /// What it shares with layers of other letters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tie: Option<Tie>,
 }
 fn is_zero(v: &f64) -> bool { *v == 0.0 }
 
-impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], hands: vec![], line: None, grow: 0.0, tie: None } } }
+impl Default for Layer { fn default() -> Layer { Layer { name: String::new(), path: String::new(), mode: Mode::Add, on: true, corners: vec![], hands: vec![], line: None, grow: 0.0, pattern: None, tie: None } } }
 
 impl Layer {
     pub fn new(name: impl Into<String>, o: &[Contour], mode: Mode) -> Layer { let mut l = Layer { name: name.into(), mode, ..Layer::default() }; l.set(o); l }
@@ -157,7 +166,9 @@ impl Layer {
     }
     pub fn set(&mut self, o: &[Contour]) { self.path = outline::path(o).to_svg(); self.corners = outline::corners(o); self.hands = outline::hands(o); }
     /// What it covers, with everything done to it.
-    pub fn shape(&self) -> Outline { shape::finish(&self.outline(), self.line.as_ref(), self.grow) }
+    pub fn shape(&self) -> Outline { let o = self.solid(); self.pattern.map_or_else(|| o.clone(), |p| p.on(&o)) }
+    /// The same before its pattern: where it is, to pick it by.
+    pub fn solid(&self) -> Outline { shape::finish(&self.outline(), self.line.as_ref(), self.grow) }
 }
 
 /// For every node of every contour: the point, the handle after it, the handle before the next.
@@ -186,7 +197,7 @@ pub struct Letter { pub path: String, pub board: Option<(f64, f64)> }
 impl Default for Project {
     fn default() -> Self {
         Project {
-            name: "Untitled".into(), designer: String::new(), letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, heights: Default::default(), spacing: 1.0,
+            name: "Untitled".into(), designer: String::new(), mark: false, letters: BTreeMap::new(), thin: THIN.stem, heavy: HEAVY.stem, heights: Default::default(), spacing: 1.0,
             leave: BTreeSet::new(), italic: Default::default(), thin_trims: BTreeMap::new(), heavy_trims: BTreeMap::new(), sides: BTreeMap::new(),
             kerning: Kerning::default(), edits: BTreeMap::new(), thin_fixes: BTreeMap::new(), heavy_fixes: BTreeMap::new(),
             layers: BTreeMap::new(), parts: BTreeMap::new(), bare: BTreeSet::new(), corners: BTreeMap::new(), hands: BTreeMap::new(), serifs: Serifs::default(), traps: Traps::default(), edges: Edges::default(), without: BTreeMap::new(), own: BTreeMap::new(), width: 1.0, contrast: 1.0, mono: None, blocks: None,
@@ -319,12 +330,30 @@ impl Project {
     pub fn flatten(&mut self, c: char, drawing: &[Contour]) {
         let Some(layers) = self.layers.get_mut(&c) else { return };
         let start = if self.bare.contains(&c) { vec![] } else { drawing.to_vec() };
-        let o = stack(start, layers, &mut vec![]);
+        let size = if self.mark { FINE } else { CAP };
+        let o = stack_as(start, layers, size, &mut vec![], &mut vec![]);
         if o.is_empty() { return; }
         layers.retain(|l| !l.on || l.mode == Mode::Guide);
         if layers.is_empty() { self.layers.remove(&c); }
         self.bare.remove(&c);
         self.draw(c, &o);
+    }
+
+    /// These words as layers, a letter each, to go on from as a drawing. Gives back what the font doesn't have.
+    pub fn write_mark(&mut self, f: &Family, words: &str, weight: f64) -> Vec<char> {
+        let (there, lost): (Vec<char>, Vec<char>) = words.chars().filter(|c| !c.is_control()).partition(|c| f.glyphs.contains_key(c));
+        let all = f.write(&there.into_iter().collect::<String>(), &Default::default());
+        let layers = self.layers.entry(names::MARK).or_default();
+        // Beside what is there already, with some room.
+        let mut x = layers.iter().filter_map(|l| outline::bounds(&l.solid())).map(|b| b.x1 + 60.0).fold(0.0, f64::max);
+        for (i, &c) in all.iter().enumerate() {
+            let s = f.at(&f.glyphs[&c], weight);
+            if x == 0.0 && i == 0 { x = -outline::bounds(&s.outline).map_or(0.0, |b| b.x0); }
+            if !s.outline.is_empty() { layers.push(Layer::new(names::label(c), &outline::map(&s.outline, |p| p + Vec2::new(x, 0.0)), Mode::Add)); }
+            x += s.advance + all.get(i + 1).map_or(0.0, |n| f.kern(c, *n, weight));
+        }
+        if layers.is_empty() { self.layers.remove(&names::MARK); }
+        lost.into_iter().filter(|c| !c.is_whitespace()).collect()
     }
 
     /// Nothing drawn and nothing to make letters from: only what was decided about the family.
@@ -371,6 +400,8 @@ pub struct Family { pub metrics: Metrics, pub glyphs: BTreeMap<char, Glyph>, ///
     pub kerning: Kerning, pub suggested: crate::suggest::Suggested, /// How far it leans, in degrees, when these are the italics.
     pub italic: Option<f64>, pub notes: Vec<String>, /// The Regular as it was drawn and edited, before layers and width.
     pub drawn: BTreeMap<char, Outline>,
+    /// Only a logotype: small things in it count.
+    mark: bool,
     /// The weights to make fonts of, by number.
     pub weights: Vec<u16>, pub wanted: Wanted, work: Work,
     /// The version its letters are shown and made in.
@@ -386,7 +417,9 @@ type Versions = std::sync::Arc<std::sync::Mutex<BTreeMap<(char, u64), (Outline, 
 #[derive(Clone, Debug)]
 struct Work { /// The drawings, lined up, and what there was to say about them.
     lined: (BTreeMap<char, Outline>, Vec<String>), /// Letters with layers, put together.
-    stacked: BTreeMap<char, (Outline, Vec<String>)>, spacer: Spacer }
+    stacked: BTreeMap<char, (Outline, Vec<String>)>, spacer: Spacer, /// What the layers of a logotype cover, each beside the layer.
+    covers: Covers }
+type Covers = Vec<(Layer, BezPath)>;
 
 const FLAT_FEET: &str = "AFHIKLMNPRTXYhiklmnrxfv147EBDZz";
 const FLAT_CAPS: &str = "HEFIKLTZXNMDBPR";
@@ -397,6 +430,8 @@ impl Family {
 
     /// The same, taking letters over from an earlier family wherever nothing about them changed.
     pub fn rebuild(project: &Project, before: Option<(&Project, &Family)>) -> Option<Family> {
+        if project.mark { return Family::rebuild_mark(project, before); }
+        let before = before.filter(|b| !b.0.mark);
         let older = before.map(|b| b.1);
         let same_drawings = before.filter(|(p, _)| p.letters == project.letters);
         let lined = same_drawings.map_or_else(|| { let mut n = vec![]; (line_up(project, &mut n).unwrap_or_default(), n) }, |(_, f)| f.work.lined.clone());
@@ -530,13 +565,51 @@ impl Family {
         let strokes = [(thin.stem, bars[0]), (1.0, bars[1]), (heavy.stem, bars[2])].map(|(s, b)| (metrics.stem * s).min(b));
         // Those of the family before still count for every letter that is as it was.
         let versions = older.filter(|f| f.kind == project.seen && f.effects == project.effects && f.strokes == strokes).map(|f| f.versions.clone()).unwrap_or_default();
-        let mut family = Family { italic: None, kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: Kerning::default(), suggested: older.map(|f| f.suggested.clone()).unwrap_or_default(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer } };
+        let mut family = Family { mark: false, italic: None, kind: project.seen, effects: project.effects, strokes, versions, metrics, glyphs, kerning: Kerning::default(), suggested: older.map(|f| f.suggested.clone()).unwrap_or_default(), notes, drawn, weights: clean_weights(&project.weights), wanted: project.wanted, work: Work { lined, stacked, spacer, covers: vec![] } };
         family.kern_by(project);
         Some(family)
     }
 
+    /// A logotype: its layers and what is done to every corner, with no weights, no room and no other letters.
+    fn rebuild_mark(project: &Project, before: Option<(&Project, &Family)>) -> Option<Family> {
+        let c = names::MARK;
+        let before = before.filter(|b| b.0.mark);
+        let drawn = project.drawing(c).map(|o| outline::tidy(&outline::softened(&o), FINE)).filter(|o| !o.is_empty());
+        let layers = project.layers.get(&c).map_or(&[][..], |l| l);
+        let kept = before.filter(|(p, f)| p.layers.get(&c) == project.layers.get(&c) && p.bare.contains(&c) == project.bare.contains(&c) && f.drawn.get(&c) == drawn.as_ref()).and_then(|(_, f)| Some((f.work.stacked.get(&c)?.clone(), f.work.covers.clone(), f.metrics)));
+        let ((o, notes), covers, metrics) = kept.unwrap_or_else(|| {
+            let mut covers = before.map(|b| b.1.work.covers.clone()).unwrap_or_default();
+            let mut notes = vec![];
+            let start = drawn.clone().filter(|_| !project.bare.contains(&c)).unwrap_or_default();
+            let o = stack_as(start, layers, FINE, &mut notes, &mut covers);
+            covers.retain(|k| layers.contains(&k.0));
+            let mut m = Metrics::default();
+            // Stripes say nothing about how thick a stroke is.
+            let solid: Vec<Outline> = layers.iter().filter(|l| l.on && l.mode == Mode::Add).map(Layer::solid).chain(drawn.clone()).collect();
+            let solid: Vec<&Outline> = solid.iter().filter(|o| o.iter().map(Contour::len).sum::<usize>() < 200).collect();
+            if let Some(s) = weight::stroke(&solid, true) { m.stem = s; }
+            m.bar = weight::stroke(&solid, false).unwrap_or(m.stem).min(m.stem * 1.3);
+            ((o, notes), covers, m)
+        });
+        if o.is_empty() { return None; }
+        let plain = [o.clone(), o.clone(), o.clone()];
+        let bars = [metrics.bar; 3];
+        let (serifs, traps) = (project.serifs_of(c), project.traps_of(c));
+        let raw = if serifs.on || traps.on { dress(c, &plain, &metrics, bars, &serifs, &traps) } else { plain.clone() };
+        let masters = edge(raw, metrics.stem, bars, &project.edges_of(c)).map(|outline| Shape { advance: outline::bounds(&outline).map_or(1.0, |b| b.x1.max(1.0)), outline });
+        let strokes = [metrics.stem.min(metrics.bar); 3];
+        let versions = before.map(|b| b.1).filter(|f| f.kind == project.seen && f.effects == project.effects && f.strokes == strokes).map(|f| f.versions.clone()).unwrap_or_default();
+        Some(Family {
+            mark: true, italic: None, kind: project.seen, effects: project.effects, strokes, versions, metrics,
+            glyphs: [(c, Glyph { ch: c, masters, built: false, shift: [0.0; 3], plain })].into(),
+            kerning: Kerning::default(), suggested: Default::default(), notes: notes.clone(), drawn: drawn.map(|o| (c, o)).into_iter().collect(), weights: vec![400], wanted: project.wanted,
+            work: Work { lined: Default::default(), stacked: [(c, (o, notes))].into(), spacer: Spacer::new(&BTreeMap::new(), &metrics), covers },
+        })
+    }
+
     /// Takes the project's kerning, with suggestions beside it when it asks for them. Letters of one width have none.
     pub fn kern_by(&mut self, p: &Project) {
+        if p.mark { return; }
         if p.kerning.auto && p.mono.is_none() { self.suggested.update(&self.glyphs, &self.metrics); self.kerning = self.suggested.beside(&p.kerning); } else { self.kerning = p.kerning.clone(); }
     }
 
@@ -549,10 +622,20 @@ impl Family {
     /// The same family in another version.
     pub fn version(&self, kind: Kind) -> Family { Family { kind, versions: Default::default(), ..self.clone() } }
 
+    /// Whether a version can be made. Around the many small shapes of a fine pattern it would take from seconds to
+    /// a minute, and up to here it is a second at most.
+    pub fn takes(&self, kind: Kind) -> bool { self.within(kind, 2500, 5000) }
+    /// Whether it can be made again for every frame while something is pulled.
+    pub fn quick(&self, kind: Kind) -> bool { self.within(kind, 400, 800) }
+    fn within(&self, kind: Kind, block: usize, other: usize) -> bool {
+        let most = match kind { Kind::Plain => return true, Kind::Block => block, _ => other };
+        !self.mark || self.glyphs.values().map(|g| g.masters[1].outline.iter().map(Contour::len).sum::<usize>()).sum::<usize>() <= most
+    }
+
     /// A letter as the font has it: in the version chosen.
     pub fn at(&self, g: &Glyph, weight: f64) -> Shape {
         let plain = g.at(weight);
-        if self.kind == Kind::Plain { return plain; }
+        if self.kind == Kind::Plain || !self.takes(self.kind) { return plain; }
         let key = (g.ch, weight.to_bits());
         let known = |v: &BTreeMap<_, (Outline, Shape)>| v.get(&key).filter(|k| k.0 == plain.outline).map(|k| k.1.clone());
         // Its room can change without its shape.
@@ -561,7 +644,7 @@ impl Family {
         if let Some(s) = self.versions.lock().ok().and_then(|v| known(&v)) { return with(s); }
         let k = position(weight);
         let stroke = self.strokes[1] + (self.strokes[if k < 0.0 { 0 } else { 2 }] - self.strokes[1]) * k.abs();
-        let s = self.effects.on(self.kind, &plain, stroke);
+        let s = self.effects.on_as(self.kind, &plain, stroke, if self.mark { FINE } else { CAP });
         if let Ok(mut v) = self.versions.lock() { if v.len() > 4000 { v.clear(); } v.insert(key, (plain.outline.clone(), s.clone())); }
         with(s)
     }
@@ -619,27 +702,33 @@ fn resize(ch: char, o: &Outline, m: &Metrics, width: f64, contrast: f64) -> Outl
 fn number(m: Mode) -> i64 { match m { Mode::Add | Mode::Guide => 0, Mode::Cut => 1, Mode::Cross => 2, Mode::Except => 3 } }
 
 /// Several shapes made into one, each put on what the ones before it came to.
-pub fn merge(shapes: &[Outline], mode: Mode) -> Outline {
+pub fn merge(shapes: &[Outline], mode: Mode) -> Outline { merge_as(shapes, mode, CAP) }
+/// The same, where `size` says what is too small to keep.
+pub fn merge_as(shapes: &[Outline], mode: Mode, size: f64) -> Outline {
     let Some((first, rest)) = shapes.split_first() else { return vec![] };
     let all = rest.iter().fold(outline::path(first), |now, s| {
         let s = outline::path(s);
         // Nothing with something: there is nothing to work out.
         if now.elements().is_empty() { if matches!(mode, Mode::Cut | Mode::Cross) { now } else { s } } else if s.elements().is_empty() { if mode == Mode::Cross { s } else { now } } else { crate::sketch::combine(&now, &s, number(mode), &mut vec![]) }
     });
-    outline::tidy(&outline::from_path(&all), CAP)
+    outline::tidy(&outline::from_path(&all), size)
 }
 
 /// A letter's shapes, one over the other.
-pub fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline {
+pub fn stack(start: Outline, layers: &[Layer], notes: &mut Vec<String>) -> Outline { stack_as(start, layers, CAP, notes, &mut vec![]) }
+/// The same for a logotype, where small things count.
+pub fn stack_fine(start: Outline, layers: &[Layer]) -> Outline { stack_as(start, layers, FINE, &mut vec![], &mut vec![]) }
+/// The same, where `size` says what is too small to keep, and `covers` has what layers cover that was found before.
+fn stack_as(start: Outline, layers: &[Layer], size: f64, notes: &mut Vec<String>, covers: &mut Covers) -> Outline {
     let mut now = outline::path(&start);
     let mut any = false;
     for l in layers.iter().filter(|l| l.on && l.mode != Mode::Guide) {
-        let p = outline::path(&outline::tidy(&l.shape(), CAP));
+        let p = covers.iter().find(|k| k.0 == *l).map(|k| k.1.clone()).unwrap_or_else(|| { let p = outline::path(&outline::tidy(&l.shape(), size)); if size == FINE { covers.push((l.clone(), p.clone())); } p });
         if p.elements().is_empty() { continue; }
         now = if now.elements().is_empty() { if matches!(l.mode, Mode::Add | Mode::Except) { p } else { now } } else { crate::sketch::combine(&now, &p, number(l.mode), notes) };
         any = true;
     }
-    if any { outline::tidy(&outline::from_path(&now), CAP) } else { start }
+    if any { outline::tidy(&outline::from_path(&now), size) } else { start }
 }
 
 fn space(o: Outline, (left, right): (f64, f64)) -> Shape {

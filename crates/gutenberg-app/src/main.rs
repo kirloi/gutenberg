@@ -7,6 +7,7 @@ mod forms;
 mod inspect;
 mod kern;
 mod layers;
+mod logo;
 mod paper;
 mod parts;
 mod platform;

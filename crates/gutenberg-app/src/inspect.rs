@@ -102,7 +102,7 @@ pub fn version_pictures() -> &'static [BezPath] {
     })
 }
 
-fn version_controls(ui: &mut Ui, kind: Kind, e: &mut Effects) {
+pub fn version_controls(ui: &mut Ui, kind: Kind, e: &mut Effects) {
     let behind = |ui: &mut Ui, e: &mut Effects| {
         fader(ui, "How far", &whole(e.far), &mut e.far, 10.0..=240.0, 60.0, H);
         fader(ui, "Which way", &degrees(e.angle), &mut e.angle, -180.0..=180.0, -45.0, H);
@@ -158,7 +158,7 @@ impl App {
         // The bar to scroll by lies in the margin, beside what is there and not over it.
         place(ui, "letter", Rect::from_min_max(side.min, side.max + egui::vec2(13.0, 0.0)), |ui| scroll(ui, "letter", |ui| {
             ui.set_max_width(side.width());
-            choice(ui, &mut self.styling, &[(false, "This letter"), (true, "Every letter")]);
+            if !self.project.mark { choice(ui, &mut self.styling, &[(false, "This letter"), (true, "Every letter")]); }
             if self.styling { return self.style(ui); }
             self.this_letter(ui, here, editor, &mut said);
         }));
@@ -184,6 +184,7 @@ impl App {
         let mut trial: Option<Outline> = None;
         let mut hit = |r: egui::Response, d: Do| { if r.hovered() { hot = Some(d); } if r.clicked() { go = Some(d); } };
         if !self.chosen.is_empty() { trial = self.layer_part(ui, here, said); }
+        if !self.chosen.is_empty() && self.project.mark { self.pattern_part(ui); }
         if let (Some(e), Some(1)) = (editor.as_mut().filter(|e| !e.outline.is_empty()), here.end) {
             if fold(ui, "Points", "Points", None) {
                 let some = e.any_picked();
@@ -266,6 +267,7 @@ impl App {
                 note(ui, "Points can move here. Add or remove them in Regular.");
             }
         } }
+        if self.project.mark { return self.whole_mark(ui, here); }
         if here.end == Some(1) && fold(ui, "Space around", "Space around", None) { self.room(ui, c); }
         if fold(ui, "Heights", "Heights", None) { self.heights(ui); }
         self.details(ui, c);
@@ -312,7 +314,7 @@ impl App {
             }
             fader(ui, "Grow", &signed(l.grow), &mut l.grow, -80.0..=80.0, 0.0, H).on_hover_text("Larger or smaller all around, by as much everywhere.");
             l.grow = l.grow.round();
-            if let Some(mode) = hot { let mut k: Vec<Layer> = all.clone(); k[i].mode = mode; trial = Some(family::stack(start, &k, &mut vec![])); }
+            if let Some(mode) = hot { let mut k: Vec<Layer> = all.clone(); k[i].mode = mode; trial = Some(if self.project.mark { family::stack_fine(start, &k) } else { family::stack(start, &k, &mut vec![]) }); }
         }
         if let Some(t) = self.project.layers.get(&c).and_then(|l| l.get(self.chosen[0])).and_then(|l| l.tie).filter(|_| !several) {
             let all = self.project.sharing(t.part);
@@ -322,6 +324,7 @@ impl App {
             note(ui, &match (others.is_empty(), here) { (true, 1) => "A part that no other letter has by now.".into(), (true, n) => format!("A part that is in this letter {n} times. Change one and all change."), _ => format!("Shared with {}. Change one and all change. Where it stands, and which way it is flipped, is its own.", others.iter().map(char::to_string).collect::<Vec<_>>().join(" ")) });
             if button(ui, "Make it its own", true).on_hover_text("It stays as it is, and no longer changes with the others.").clicked() { self.project.layers.get_mut(&c).unwrap()[self.chosen[0]].tie = None; }
         }
+        if self.project.mark { return trial; }
         heading(ui, "On other letters");
         faces(ui, &mut self.together, &[(true, Face::Icon(Icon::Link), "Change together", "Change one and all change."), (false, Face::Icon(Icon::Copy), "Copies", "Each is its own from then on.")]);
         let mut put = false;
@@ -339,7 +342,8 @@ impl App {
     }
 
     /// Corners, ink traps and serifs, seen from one letter: whether it has them, and whether they are everyone's or its own.
-    fn details(&mut self, ui: &mut Ui, c: char) {
+    pub fn details(&mut self, ui: &mut Ui, c: char) {
+        let mark = self.project.mark;
         let p = &mut self.project;
         let mut own = p.own.get(&c).copied().unwrap_or_default();
         let mut off = p.without.get(&c).copied().unwrap_or_default();
@@ -355,7 +359,7 @@ impl App {
             }
             if open {
                 let mut only = own.$field.is_some();
-                if choice(ui, &mut only, &words) { if only { own.$field = Some(p.$field); } else if let Some(k) = own.$field.take() { if !p.$field.on { p.$field = k; } } }
+                if !mark && choice(ui, &mut only, &words) { if only { own.$field = Some(p.$field); } else if let Some(k) = own.$field.take() { if !p.$field.on { p.$field = k; } } }
                 if let Some(k) = &mut own.$field { $controls(ui, k); } else { $controls(ui, &mut p.$field); }
             }
         } }
