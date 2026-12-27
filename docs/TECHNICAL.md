@@ -16,7 +16,7 @@ web/build.sh   # dist/web
 
 ## Releases
 
-Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems, and packs them with `packaging/pack.sh` (`.msi` and `.zip`, `.dmg`, `.tar.gz`), installing the `.msi` once to see that it goes on and off; `release.yml` then takes those same files and makes the release, with what the tag says as its notes. Nothing is compiled a second time. The icon is drawn by the test `the_icon`, from `packaging/logo.svg`, which has the paths of the logo as it was drawn. kirloi's mark and name under it are the ones Shekel's installer has.
+Raise the version in `Cargo.toml`, commit, and push main together with an annotated tag `v` and the version. `build.yml` tests and builds main on the three systems, and packs them with `packaging/pack.sh` (`.msi` and `.zip`, `.dmg`, `.tar.gz`), installing the `.msi` once to see that it goes on and off; `release.yml` then takes those same files and makes the release, with what the tag says as its notes. Nothing is compiled a second time. The icon is drawn by the test `the_icon`, from `packaging/logo.svg`, which has the paths of `gutenberg.figcraft`. kirloi's mark and name under it are the ones Shekel's installer has.
 
 ## The window
 
