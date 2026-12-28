@@ -526,6 +526,25 @@ fn settings_open_from_a_key_and_stay() {
 }
 
 #[test]
+fn a_newer_version_is_told_and_can_be_turned_off() {
+    use crate::update::News;
+    // One that nobody asked about says nothing, and tests never ask.
+    let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, false);
+    assert_eq!(app(&mut h).updates.news(), News::Unasked);
+    press(&mut h, "Settings");
+    assert!(h.query_by_label("Look for a newer version").is_some());
+    app(&mut h).updates.say(News::Ready("9.0.0".into(), "none.msi".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label("Settings: a newer Gutenberg is out").is_some());
+    assert!(h.query_by_label("Close, update and open again").is_some());
+    press(&mut h, "Keep Gutenberg up to date");
+    assert!(!app(&mut h).settings.updates && h.query_by_label("Close, update and open again").is_some());
+    app(&mut h).updates.say(News::Out("9.0.0".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label("Go to the download").is_some());
+}
+
+#[test]
 fn tools_draw_measure_and_give_way_to_letters_typed_in_a_field() {
     let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, false);
     app(&mut h).go(Tab::Draw);
@@ -1522,6 +1541,15 @@ fn logotypes() {
     shot(&mut h, "plain");
     patterned(&mut h);
     shot(&mut h, "patterns");
+    for (name, ink, fade, step) in [("fade", 0.5, 1.0, 34.0), ("fade-dark", 0.75, 1.0, 34.0), ("fade-back", 0.5, -1.0, 34.0)] {
+        let mut h = logo([1280.0, 760.0], egui::Theme::Light, "222222", true);
+        for (l, of) in app(&mut h).project.layers.get_mut(&MARK).unwrap().iter_mut().zip([Motif::Stripes, Motif::Waves, Motif::Grid, Motif::Checks, Motif::Dots, Motif::Rings]) { l.pattern = Some(Pattern { of, ink, fade, step, angle: 4.0, edge: 0.0 }); }
+        shot(&mut h, name);
+    }
+    let mut g = open(quiet(), [1280.0, 800.0], egui::Theme::Light, true);
+    app(&mut g).updates.say(crate::update::News::Ready("9.0.0".into(), "none.msi".into()));
+    app(&mut g).over = Some(Over::Settings(Pane::General));
+    shot(&mut g, "updates");
     app(&mut h).chosen = vec![3];
     app(&mut h).open[0] = Part::Pattern;
     shot(&mut h, "one-in-hand");

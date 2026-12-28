@@ -120,7 +120,7 @@ impl App {
             fader(ui, "Size", &format!("{:.0}", p.step), &mut p.step, 8.0..=200.0, 50.0, h).on_hover_text("From one to the next.");
             fader(ui, "Ink", &percent(p.ink), &mut p.ink, 0.05..=0.95, 0.5, h).on_hover_text("How much of it is black.");
             if p.of != Motif::Rings { fader(ui, "Angle", &format!("{:.0}°", p.angle).replace('-', "−"), &mut p.angle, -90.0..=90.0, 0.0, h); }
-            if p.of != Motif::Rays { fader(ui, "Fade", &signed(p.fade * 100.0), &mut p.fade, -1.0..=1.0, 0.0, h).on_hover_text("From light to dark across the shape."); }
+            if p.of != Motif::Rays { fader(ui, "Fade", &signed(p.fade * 100.0), &mut p.fade, -1.0..=1.0, 0.0, h).on_hover_text("From light to dark across the shape. All the way, the dark end is solid."); }
             fader(ui, "Edge", &format!("{:.0}", p.edge), &mut p.edge, 0.0..=60.0, 0.0, h).on_hover_text("A solid line inside the edge of the shape.");
             for (v, by) in [(&mut p.step, 1.0), (&mut p.ink, 100.0), (&mut p.angle, 1.0), (&mut p.fade, 100.0), (&mut p.edge, 1.0)] { *v = (*v * by).round() / by; }
             if bounds.is_some_and(|b| p.step_in(b) > p.step + 0.5) { note(ui, "As fine as it gets on a shape this large."); }

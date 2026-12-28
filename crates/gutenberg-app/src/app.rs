@@ -45,6 +45,8 @@ pub struct App {
     pub door: Option<crate::mcp::Door>,
     #[cfg(not(target_arch = "wasm32"))]
     pub word: Option<std::path::PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub updates: crate::update::Updates,
     /// The first window, while it is open.
     pub start: Option<Start>,
     /// A window over the page.
@@ -138,7 +140,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> App { App::with(&cc.egui_ctx, Settings::read(cc.storage)) }
+    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        let app = App::with(&cc.egui_ctx, Settings::read(cc.storage));
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.settings.updates { app.updates.look(&cc.egui_ctx); }
+        app
+    }
 
     pub fn with(ctx: &egui::Context, settings: Settings) -> App {
         theme::install(ctx);
@@ -153,6 +160,8 @@ impl App {
             door: None,
             #[cfg(not(target_arch = "wasm32"))]
             word: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            updates: Default::default(),
             start: None, over: None, guide, show: Show::All, find: String::new(), leaning: false, leant: None, join: String::new(), photo: None, styling: false, open: crate::inspect::Part::FIRST, held: None, checking: false, checks: Default::default(), round: 0, seen: [false; 2], pen: Path::default(), gauge: None, trace: vec![], trial: None, shown_trial: false, done: None, nib: None, shapes: Default::default(), clip: Default::default(),
             project: Project::default(), family: None, built: Project::default(), tab: Tab::Letters, weight: 400.0, words: settings.words.clone(), letter: 'a',
             editor: None, space: Space::new("AVATAR Tejo Vila"), only: false, all_weights: false, sides: false, new_pair: String::new(), chosen: vec![], tool: Tool::Select, begun: None, put_on: String::new(), together: true, others: None, loose: vec![], loose_names: String::new(), test: Default::default(), art: Default::default(), cast: None, more: (String::new(), 700.0), what: What::One, format: Format::Ttf, source: None, source_name: String::new(), notes: vec![], message: None,
@@ -179,6 +188,14 @@ impl App {
 
     /// Nothing of the family before stays in hand.
     pub fn fresh(&mut self) { self.editor = None; self.chosen.clear(); self.take_tool(Tool::Select); self.show = Show::All; self.find.clear(); self.styling = false; self.held = None; self.checking = false; self.seen = [false; 2]; self.weight = 400.0; self.loose.clear(); self.notes.clear(); self.source = None; self.source_name = String::new(); }
+
+    /// Whether a newer version is here or can be fetched.
+    pub fn news(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.updates.waiting();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
 
     pub fn is_sample(&self) -> bool { self.source_name == "sample.sketch" }
 
@@ -397,6 +414,8 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) { self.upkeep(ctx); }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) { self.window(ui); }
     fn save(&mut self, storage: &mut dyn eframe::Storage) { self.settings.keep(storage); }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.updates.leave(self.settings.updates); }
     fn auto_save_interval(&self) -> std::time::Duration { std::time::Duration::from_secs(5) }
     // Only what is in the settings is kept; where a list was scrolled to is not worth it.
     fn persist_egui_memory(&self) -> bool { false }

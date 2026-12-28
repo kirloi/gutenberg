@@ -57,7 +57,9 @@ impl App {
         });
         row(ui, "app", bar, true, |ui| {
             if !phone { if primary(ui, "Export", self.family.is_some()).clicked() { self.go(Tab::Export); } divide(ui); }
-            if icon_button(ui, Icon::Settings, "Settings  Ctrl ,", false, true).clicked() { self.over = Some(Over::Settings(Pane::General)); }
+            let gear = icon_button(ui, Icon::Settings, if self.news() { "Settings: a newer Gutenberg is out  Ctrl ," } else { "Settings  Ctrl ," }, false, true);
+            if self.news() { ui.painter().circle_filled(gear.rect.right_top() + vec2(-6.0, 7.0), 3.0, b.red); }
+            if gear.clicked() { self.over = Some(Over::Settings(Pane::General)); }
             // Beside the pages the family has its own place, at the top of the list.
             if phone && !self.project.mark && icon_button(ui, Icon::Weight, "Family: name, letters, weights", false, true).clicked() { self.over = Some(Over::Family); }
         });

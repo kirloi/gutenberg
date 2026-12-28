@@ -29,6 +29,11 @@ impl Default for Pattern { fn default() -> Pattern { Pattern { of: Motif::Stripe
 
 /// More than this many in one shape takes too long to cut while something is pulled.
 const MOST: f64 = 3000.0;
+/// From this much ink on there is no white at all.
+const SOLID: f64 = 0.96;
+/// The radius of a dot, in steps: as large as it gets without touching the next, and when no white is left between three.
+const APART: f64 = 0.485;
+const CLOSED: f64 = 0.58;
 
 fn polygon(points: &[Point]) -> BezPath {
     let mut p = BezPath::new();
@@ -41,65 +46,130 @@ impl Pattern {
     /// The step it is made with: the one asked for, unless that is too fine for a shape this large.
     pub fn step_in(&self, b: Rect) -> f64 { self.step.max(4.0).max((b.width() * b.height() / MOST).sqrt()) }
 
-    /// Shapes that cover `b` and never each other. For a grid they are the white between its lines.
-    fn pieces(&self, b: Rect) -> Vec<BezPath> {
+    /// How much is ink at a place, from -1 where the shape begins to 1 where it ends. A whole fade ends in solid ink,
+    /// whatever it began with. The last bit before that is solid too, or it would be hairlines of white.
+    fn share(&self, at: f64) -> f64 {
+        let v = self.fade * at.clamp(-1.0, 1.0);
+        let s = if v > 0.0 { self.ink + v * self.ink.max(1.0 - self.ink) } else { self.ink * (1.0 + v) };
+        if s >= SOLID { 1.0 } else { s.max(0.02) }
+    }
+
+    /// Shapes that cover `b`: those that never touch each other, and those that may run into one another. For a grid
+    /// they are the white between its lines.
+    fn pieces(&self, b: Rect) -> [Vec<BezPath>; 2] {
         let step = self.step_in(b);
         let far = b.width().hypot(b.height()) / 2.0 + step;
         let n = (far / step).ceil() as i64;
-        // How far it goes along its own direction, so that a fade ends where the shape does.
+        // How far it goes along its own direction. A fade ends one row before the shape does, so that the last one in it is whole.
         let turn = self.angle.to_radians();
         let reach = ((b.width() * turn.sin()).abs() + (b.height() * turn.cos()).abs()) / 2.0;
-        let share = |at: f64| (self.ink * (1.0 + self.fade * at.clamp(-1.0, 1.0))).clamp(0.02, 0.96);
-        let mut all: Vec<BezPath> = vec![];
+        let reach = (reach - step * if self.of == Motif::Waves { 0.95 } else { 0.5 }).max(reach / 2.0);
+        let share = |at: f64| self.share(at);
+        // Rows get darker one way. From the first that has this much ink on, all of them do.
+        let way = if self.fade < 0.0 { -1 } else { 1 };
+        let first = |row: f64, n: i64, enough: &dyn Fn(f64) -> bool| (-n..=n).map(|k| k * way).find(|k| enough(share(*k as f64 * row / reach)));
+        let end = way as f64 * (far + 3.0 * step);
+        let (mut all, mut joined): (Vec<BezPath>, Vec<BezPath>) = (vec![], vec![]);
         match self.of {
-            Motif::Stripes => for k in -n..=n {
-                let y = k as f64 * step;
-                let t = step * share(y / reach) / 2.0;
-                all.push(Rect::new(-far, y - t, far, y + t).to_path(0.1));
-            },
+            Motif::Stripes => {
+                for k in -n..=n {
+                    let (y, s) = (k as f64 * step, share(k as f64 * step / reach));
+                    if s < 1.0 { all.push(Rect::new(-far, y - step * s / 2.0, far, y + step * s / 2.0).to_path(0.1)); }
+                }
+                if let Some(k) = first(step, n, &|s| s == 1.0) { all.push(Rect::from_points((-far, (k as f64 - way as f64 / 2.0) * step), (far, end)).to_path(0.1)); }
+            }
             Motif::Waves => {
                 let (half, high) = (step * 1.5, step * 0.45);
                 let m = (far / half).ceil() as i64;
+                let on = |y: f64, i: i64| Point::new(i as f64 * half, y + if i.rem_euclid(2) == 0 { high } else { -high });
+                // From crest to trough is one curve, as near to a sine as a cubic comes.
+                let bend = |p: &mut BezPath, a: Point, b: Point| { let d = (b.x - a.x) * 0.3642; p.curve_to(Point::new(a.x + d, a.y), Point::new(b.x - d, b.y), b); };
                 for k in -n - 1..=n + 1 {
-                    let y = k as f64 * step;
-                    let t = step * share(y / reach) / 2.0;
-                    let at = |i: i64| Point::new(i as f64 * half, y + if i.rem_euclid(2) == 0 { high } else { -high });
-                    // From crest to trough is one curve, as near to a sine as a cubic comes.
-                    let bend = |p: &mut BezPath, a: Point, b: Point| { let d = (b.x - a.x) * 0.3642; p.curve_to(Point::new(a.x + d, a.y), Point::new(b.x - d, b.y), b); };
-                    let (up, down) = (Vec2::new(0.0, t), Vec2::new(0.0, -t));
+                    let (y, s) = (k as f64 * step, share(k as f64 * step / reach));
+                    if s == 1.0 { continue; }
+                    let (low, top) = (y - step * s / 2.0, y + step * s / 2.0);
                     let mut p = BezPath::new();
-                    p.move_to(at(-m) + down);
-                    for i in -m..m { bend(&mut p, at(i) + down, at(i + 1) + down); }
-                    p.line_to(at(m) + up);
-                    for i in (-m..m).rev() { bend(&mut p, at(i + 1) + up, at(i) + up); }
+                    p.move_to(on(low, -m));
+                    for i in -m..m { bend(&mut p, on(low, i), on(low, i + 1)); }
+                    p.line_to(on(top, m));
+                    for i in (-m..m).rev() { bend(&mut p, on(top, i + 1), on(top, i)); }
+                    p.close_path();
+                    all.push(p);
+                }
+                if let Some(k) = first(step, n + 1, &|s| s == 1.0) {
+                    let y = (k as f64 - way as f64 / 2.0) * step;
+                    let mut p = BezPath::new();
+                    p.move_to(on(y, -m));
+                    for i in -m..m { bend(&mut p, on(y, i), on(y, i + 1)); }
+                    p.line_to((m as f64 * half, end));
+                    p.line_to((-m as f64 * half, end));
                     p.close_path();
                     all.push(p);
                 }
             }
-            Motif::Grid | Motif::Checks => for i in -n..=n { for k in -n..=n {
-                if self.of == Motif::Checks && (i + k) % 2 != 0 { continue; }
+            Motif::Grid => for i in -n..=n { for k in -n..=n {
                 let c = Point::new(i as f64 * step, k as f64 * step);
-                let s = share(c.y / reach);
-                // Half of it ink is a chessboard, corner to corner.
-                let side = step * if self.of == Motif::Grid { 1.0 - s } else { (2.0 * s).sqrt().min(1.0) };
-                all.push(Rect::from_center_size(c, (side, side)).to_path(0.1));
+                let side = step * (1.0 - share(c.y / reach));
+                if side > 0.0 { all.push(Rect::from_center_size(c, (side, side)).to_path(0.1)); }
             } },
+            Motif::Checks => {
+                // Half of it ink is a chessboard, corner to corner. With more, it is the white squares that get smaller.
+                let dark = first(step, n, &|s| s > 0.5);
+                let mut rest = dark.map(|k| Rect::from_points((-far - step, (k as f64 - way as f64 / 2.0) * step), (far + step, end)).to_path(0.1));
+                for i in -n..=n { for k in -n..=n {
+                    let c = Point::new(i as f64 * step, k as f64 * step);
+                    let s = share(c.y / reach);
+                    let square = |s: f64| { let side = step * (2.0 * s).sqrt(); Rect::from_center_size(c, (side, side)).to_path(0.1) };
+                    match ((i + k) % 2 == 0, &mut rest) {
+                        (true, _) if s <= 0.5 => all.push(square(s)),
+                        // A hole is a second time over the same place.
+                        (false, Some(rest)) if s > 0.5 && s < 1.0 => rest.extend(square(1.0 - s).elements().iter().copied()),
+                        _ => {}
+                    }
+                } }
+                all.extend(rest);
+            }
             Motif::Dots => {
                 let row = step * 3f64.sqrt() / 2.0;
                 let m = (far / row).ceil() as i64;
-                for k in -m..=m { for i in -n - 1..=n {
-                    let c = Point::new((i as f64 + if k % 2 != 0 { 0.5 } else { 0.0 }) * step, k as f64 * row);
-                    let r = (share(c.y / reach) * step * row / PI).sqrt().min(step * 0.485);
-                    all.push(Circle::new(c, r).to_path(0.05));
-                } }
+                // They grow until they nearly touch, and from there into each other until no white is left between them.
+                let radius = |s: f64| {
+                    let r = (s * step * row / PI).sqrt() / step;
+                    if r <= APART { return r * step; }
+                    // Only just touching, they would hang together by a thread. So they wait, then overlap at once, which is 0.93 ink.
+                    step * if s < 0.89 { APART } else { 0.51 + (CLOSED - 0.51) * ((s - 0.93) / (SOLID - 0.93)).clamp(0.0, 1.0) }
+                };
+                let full = first(row, m, &|s| s == 1.0);
+                if let Some(k) = full { joined.push(Rect::from_points((-far - step, k as f64 * row), (far + step, end)).to_path(0.1)); }
+                let meet = radius(share(1.0)).max(radius(share(-1.0))) > step * APART;
+                for k in -m..=m {
+                    // Of the solid part only its first row shows, where it bulges out.
+                    if full.is_some_and(|f| (k - f) * way > 0) { continue; }
+                    let r = radius(share(k as f64 * row / reach));
+                    let to = if meet && r > step * (0.999 - CLOSED) { &mut joined } else { &mut all };
+                    for i in -n - 1..=n {
+                        let c = Point::new((i as f64 + if k % 2 != 0 { 0.5 } else { 0.0 }) * step, k as f64 * row);
+                        to.push(Circle::new(c, r).to_path(0.05));
+                    }
+                }
             }
-            Motif::Rings => for k in 0..=n {
-                let r = k as f64 * step;
-                let t = step * share(2.0 * r / far - 1.0) / 2.0;
-                let mut p = Circle::new((0.0, 0.0), r + t).to_path(0.05);
-                if r > t { p.extend(Circle::new((0.0, 0.0), r - t).to_path(0.05).reverse_subpaths().elements().iter().copied()); }
-                all.push(p);
-            },
+            Motif::Rings => {
+                let ring = |inner: f64, outer: f64| {
+                    let mut p = Circle::new((0.0, 0.0), outer).to_path(0.05);
+                    if inner > 0.0 { p.extend(Circle::new((0.0, 0.0), inner).to_path(0.05).reverse_subpaths().elements().iter().copied()); }
+                    p
+                };
+                let share = |k: i64| share(2.0 * k as f64 * step / (far - step) - 1.0);
+                for k in 0..=n {
+                    let (r, s) = (k as f64 * step, share(k));
+                    if s < 1.0 { all.push(ring(r - step * s / 2.0, r + step * s / 2.0)); }
+                }
+                let mut full = (0..=n).filter(|k| share(*k) == 1.0);
+                if let Some(k) = full.next() {
+                    let last = full.last().unwrap_or(k);
+                    all.push(ring((k as f64 - 0.5) * step, if last == n { far + 2.0 * step } else { (last as f64 + 0.5) * step }));
+                }
+            }
             Motif::Rays => {
                 let n = (PI * far / step).round().clamp(3.0, 180.0);
                 let half = PI / n * share(0.0);
@@ -113,7 +183,7 @@ impl Pattern {
             }
         }
         let to = Affine::translate(b.center().to_vec2()) * Affine::rotate(self.angle.to_radians());
-        all.into_iter().map(|p| on_grid(&(to * p))).collect()
+        [all, joined].map(|v| v.into_iter().map(|p| on_grid(&(to * p))).collect())
     }
 
     /// The part of a shape that the pattern leaves.
@@ -124,9 +194,14 @@ impl Pattern {
         // What lies wholly inside or outside needs no cutting. That is nearly all of it, and cutting is slow.
         let sides: Vec<Rect> = o.iter().flat_map(|c| { let p = c.flat(12); (0..p.len()).map(|i| Rect::from_points(p[i], p[(i + 1) % p.len()]).inflate(1.0, 1.0)).collect::<Vec<_>>() }).collect();
         let (mut cut, mut kept) = (BezPath::new(), BezPath::new());
-        for p in self.pieces(b) {
+        let [apart, joined] = self.pieces(b);
+        let away = |r: Rect| r.x1 < b.x0 || r.x0 > b.x1 || r.y1 < b.y0 || r.y0 > b.y1;
+        // Those that overlap become one first: cutting takes a second time over the same place for a hole.
+        let joined: BezPath = joined.iter().filter(|p| !away(p.bounding_box())).flat_map(|p| p.elements().iter().copied()).collect();
+        if !joined.elements().is_empty() { cut.extend(whole(&joined).elements().iter().copied()); }
+        for p in apart {
             let r = p.bounding_box();
-            if r.x1 < b.x0 || r.x0 > b.x1 || r.y1 < b.y0 || r.y0 > b.y1 { continue; }
+            if away(r) { continue; }
             if sides.iter().any(|s| s.x0 <= r.x1 && s.x1 >= r.x0 && s.y0 <= r.y1 && s.y1 >= r.y0) { cut.extend(p.elements().iter().copied()); }
             else if shape.winding(r.center()) % 2 != 0 { kept.extend(p.elements().iter().copied()); }
         }
@@ -185,6 +260,49 @@ mod tests {
         let faded = Pattern { fade: 0.9, step: 30.0, ..Pattern::default() }.on(&square(600.0));
         let half = |up: bool| area(&faded.iter().filter(|c| (c.bounds().center().y > 300.0) == up).cloned().collect::<Vec<_>>());
         assert!(half(true) > half(false) * 1.8, "{} {}", half(true), half(false));
+    }
+
+    #[test]
+    fn a_whole_fade_ends_in_solid_ink() {
+        for of in ALL {
+            if of == Motif::Rays { continue; }
+            for (ink, fade, angle) in [(0.2, 1.0, 0.0), (0.5, 1.0, 0.0), (0.75, 1.0, 4.0), (0.75, -1.0, 4.0), (0.5, -1.0, 0.0), (0.95, 0.5, 33.0)] {
+                let o = Pattern { of, ink, fade, angle, step: 30.0, ..Pattern::default() }.on(&square(600.0));
+                let p = outline::path(&o);
+                // The dark end is a side when it goes straight up, a corner when it is turned; for rings the corners, or the middle.
+                let y = if fade > 0.0 { 598.0 } else { 2.0 };
+                let dark: Vec<Point> = match of {
+                    Motif::Rings if fade > 0.0 => vec![(2.0, 2.0).into(), (598.0, 2.0).into(), (2.0, 598.0).into(), (598.0, 598.0).into()],
+                    Motif::Rings => (0..100).map(|i| Point::new(295.5 + (i % 10) as f64, 295.5 + (i / 10) as f64)).collect(),
+                    _ if angle == 0.0 => (0..590).map(|i| Point::new(5.0 + i as f64, y)).collect(),
+                    _ => vec![(if fade > 0.0 { 2.0 } else { 598.0 }, y).into()],
+                };
+                for q in dark { assert!(p.winding(q) != 0, "{of:?} ink {ink} fade {fade} angle {angle}: white at {q:?}"); }
+                assert!(area(&o) < 359000.0, "{of:?} ink {ink} fade {fade} angle {angle} is all black");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dark_one_is_as_dark_as_it_says() {
+        for of in [Motif::Stripes, Motif::Waves, Motif::Checks, Motif::Dots] {
+            for ink in [0.6, 0.75, 0.9] {
+                // Large enough that the white between dots is more than a speck, which is left out.
+                let a = area(&Pattern { of, ink, step: 60.0, ..Pattern::default() }.on(&square(600.0))) / 360000.0;
+                assert!((a - ink).abs() < 0.05, "{of:?} at {ink}: {a}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "measures, and says how long"]
+    fn speed_of_dark_ones() {
+        let wide = outline::from_path(&Rect::new(0.0, 0.0, 4000.0, 700.0).to_path(0.1));
+        for of in ALL { for (ink, fade) in [(0.5, 0.0), (0.9, 0.0), (0.5, 1.0), (0.75, 1.0)] {
+            let t = std::time::Instant::now();
+            let n = Pattern { of, ink, fade, step: 4.0, angle: 4.0, ..Pattern::default() }.on(&wide).len();
+            println!("{of:?} ink {ink} fade {fade}: {:.0} ms, {n} shapes", t.elapsed().as_secs_f64() * 1000.0);
+        } }
     }
 
     #[test]

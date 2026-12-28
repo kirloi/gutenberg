@@ -63,6 +63,8 @@ Take the one for your system from [Releases](https://github.com/kirloi/gutenberg
 
 The apps aren’t signed yet, so Windows and macOS stop you the first time. On Windows choose More info, then Run anyway. On a Mac open System Settings, Privacy & Security, and choose Open Anyway.
 
+When it opens, Gutenberg asks GitHub whether there is a newer version, and nothing else about you or your letters is sent. If you installed it with the `.msi`, the new one goes in when you close it. Elsewhere it tells you, and you download it. Turn this off in Settings, General.
+
 ### With Claude
 
 Open Settings, Assistants, and turn on “Let assistants work in this window”. Then tell Claude about Gutenberg, once:

@@ -19,6 +19,8 @@ pub struct Settings {
     /// Of everything in the window, 1 being as designed.
     pub size: f32,
     pub start: bool,
+    /// Look for a newer version when the app opens, and put it in when it closes.
+    pub updates: bool,
     /// Whether an assistant like Claude may work in the window. Only when someone says so.
     pub assistants: bool,
     /// The list of what to do first, beside the letters.
@@ -47,7 +49,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { look: Look::System, size: 1.0, start: true, assistants: false, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, keeps: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
+        Settings { look: Look::System, size: 1.0, start: true, updates: true, assistants: false, steps: true, words: "Hamburgo".into(), designer: String::new(), weights: vec![400], wanted: Wanted::Accents, snap: true, keeps: true, names: true, paper: true, ghosts: true, leap: 10.0, left: true, right: true, shut: Default::default(), recent: vec![] }
     }
 }
 
@@ -108,6 +110,30 @@ pub fn wanted_choice(ui: &mut Ui, now: &mut Wanted) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn updates_part(ui: &mut Ui, s: &mut Settings, u: &mut crate::update::Updates) {
+    use crate::update::{News, PAGE};
+    section(ui, "Updates", None);
+    toggle(ui, "Keep Gutenberg up to date", "Asks GitHub for a newer version when it opens. If the Windows installer put Gutenberg here, it is installed when you close it.", &mut s.updates);
+    let now = env!("CARGO_PKG_VERSION");
+    let news = u.news();
+    note(ui, &match &news {
+        News::Unasked => format!("This is {now}."),
+        News::Looking => "Looking…".into(),
+        News::Latest => format!("This is {now}, the latest."),
+        News::Getting(v) => format!("Getting {v}…"),
+        News::Ready(v, _) if s.updates => format!("{v} is here, and goes in when you close Gutenberg. To have it now, save your work first: closing doesn’t ask."),
+        News::Ready(v, _) => format!("{v} is here. Save your work before you update: closing doesn’t ask."),
+        News::Out(v) => format!("{v} is out. This is {now}."),
+        News::Failed(e) => e.clone(),
+    });
+    match news {
+        News::Ready(..) => if button(ui, "Close, update and open again", true).clicked() { u.again = true; ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close); },
+        News::Out(_) => if button(ui, "Go to the download", true).clicked() { crate::update::show(PAGE); },
+        n => if button(ui, "Look for a newer version", !matches!(n, News::Looking | News::Getting(_))).clicked() { u.look(ui.ctx()); },
+    }
+}
+
 impl App {
     pub fn windows_over(&mut self, ui: &mut Ui) {
         let close = match self.over { None => false, Some(Over::Settings(p)) => self.settings_window(ui, p), Some(Over::Family) => self.family_window(ui) };
@@ -142,6 +168,8 @@ impl App {
                         choice(ui, &mut s.look, &[(Look::System, "Like the system"), (Look::Light, "Light"), (Look::Dark, "Dark")]);
                         heading(ui, "Size of everything");
                         choice(ui, &mut s.size, &[(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")]);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        updates_part(ui, s, &mut self.updates);
                         section(ui, "When Gutenberg opens", None);
                         toggle(ui, "Show the start window", "Begin a family, or open one. Off, it opens on the sample.", &mut s.start);
                         toggle(ui, "Show the first steps", "A short list beside the letters, until they are done.", &mut s.steps);

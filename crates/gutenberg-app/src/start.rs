@@ -97,7 +97,7 @@ impl App {
             }
         }));
         place(ui, "start foot", foot, |ui| ui.horizontal(|ui| {
-            if icon_word(ui, Icon::Settings, "Settings", false, true) { self.over = Some(Over::Settings(Pane::General)); }
+            if icon_word(ui, Icon::Settings, if self.news() { "Settings: a newer Gutenberg is out" } else { "Settings" }, false, true) { self.over = Some(Over::Settings(Pane::General)); }
         }));
         stay
     }

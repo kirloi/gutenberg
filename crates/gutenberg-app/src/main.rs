@@ -23,6 +23,8 @@ mod tabs;
 mod theme;
 mod tools;
 mod tracing;
+#[cfg(not(target_arch = "wasm32"))]
+mod update;
 mod window;
 
 #[cfg(not(target_arch = "wasm32"))]
