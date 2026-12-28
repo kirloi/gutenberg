@@ -1541,16 +1541,16 @@ fn logotypes() {
     shot(&mut h, "plain");
     patterned(&mut h);
     shot(&mut h, "patterns");
-    for (name, ink, fade, step) in [("fade", 0.5, 1.0, 34.0), ("fade-dark", 0.75, 1.0, 34.0), ("fade-back", 0.5, -1.0, 34.0)] {
-        let mut h = logo([1280.0, 760.0], egui::Theme::Light, "222222", true);
-        for (l, of) in app(&mut h).project.layers.get_mut(&MARK).unwrap().iter_mut().zip([Motif::Stripes, Motif::Waves, Motif::Grid, Motif::Checks, Motif::Dots, Motif::Rings]) { l.pattern = Some(Pattern { of, ink, fade, step, angle: 4.0, edge: 0.0 }); }
+    for (name, ink, fade, position, new) in [("fade", 0.5, 1.0, 0.0, false), ("fade-half", 0.5, 1.0, 0.5, false), ("new", 0.5, 0.0, 0.0, true), ("new-fade", 0.5, 1.0, 0.0, true), ("new-half", 0.5, 1.0, 0.5, true), ("new-back", 0.5, -1.0, 0.5, true)] {
+        let mut h = logo([1600.0, 760.0], egui::Theme::Light, "2222222", true);
+        for (l, of) in app(&mut h).project.layers.get_mut(&MARK).unwrap().iter_mut().zip(if new { &Motif::ALL[7..] } else { &Motif::ALL[..7] }) { l.pattern = Some(Pattern { of: *of, ink, fade, position, step: 34.0, angle: 0.0, edge: 0.0 }); }
         shot(&mut h, name);
     }
     let mut g = open(quiet(), [1280.0, 800.0], egui::Theme::Light, true);
     app(&mut g).updates.say(crate::update::News::Ready("9.0.0".into(), "none.msi".into()));
     app(&mut g).over = Some(Over::Settings(Pane::General));
     shot(&mut g, "updates");
-    app(&mut h).chosen = vec![3];
+    app(&mut h).chosen = vec![1];
     app(&mut h).open[0] = Part::Pattern;
     shot(&mut h, "one-in-hand");
     app(&mut h).chosen = vec![2, 3];

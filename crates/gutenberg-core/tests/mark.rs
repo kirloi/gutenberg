@@ -114,12 +114,12 @@ fn artwork_comes_back_as_it_left() {
 fn every_pattern_in_every_version_leaves_something_sensible() {
     let base = begun("Rg&");
     let solid = area(&made(&base));
-    let motifs = [Motif::Stripes, Motif::Waves, Motif::Grid, Motif::Checks, Motif::Dots, Motif::Rings, Motif::Rays];
+    let motifs = Motif::ALL;
     std::thread::scope(|s| for of in motifs { let base = &base; s.spawn(move || {
         let mut bad = vec![];
-        for (step, ink, angle, fade, edge) in [(50.0, 0.5, 0.0, 0.0, 0.0), (23.0, 0.35, 45.0, 0.8, 0.0), (80.0, 0.6, -30.0, -0.5, 14.0), (35.0, 0.5, 90.0, 0.0, 8.0)] {
+        for (step, ink, angle, fade, position, edge) in [(50.0, 0.5, 0.0, 0.0, 0.0, 0.0), (23.0, 0.35, 45.0, 0.8, 0.0, 0.0), (80.0, 0.6, -30.0, -0.5, 0.0, 14.0), (35.0, 0.5, 90.0, 0.0, 0.0, 8.0), (30.0, 0.5, 4.0, 1.0, 0.4, 0.0)] {
             let mut p = base.clone();
-            for l in p.layers.get_mut(&MARK).unwrap() { l.pattern = Some(Pattern { of, step, ink, angle, fade, edge }); }
+            for l in p.layers.get_mut(&MARK).unwrap() { l.pattern = Some(Pattern { of, step, ink, angle, fade, position, edge }); }
             let a = area(&made(&p)) / solid;
             if !(a > 0.15 && a < 0.97) { bad.push(format!("{of:?} {step} {angle}: {a}")); }
             for seen in [Kind::Outline, Kind::Shadow, Kind::Block] { p.seen = seen; let k = area(&made(&p)) / solid; if !(k > 0.05 && k < 2.5) { bad.push(format!("{of:?} {seen:?} {step} {angle}: {k}")); } }
@@ -128,15 +128,15 @@ fn every_pattern_in_every_version_leaves_something_sensible() {
     }); });
 }
 
-/// A whole name in the pattern as it comes, with every version but 3D of the busiest ones.
+/// A whole name in the pattern as it comes, with every version its many corners leave room for.
 #[test]
 fn an_ordinary_pattern_takes_versions() {
-    for of in [Motif::Stripes, Motif::Waves, Motif::Grid, Motif::Checks, Motif::Dots, Motif::Rings, Motif::Rays] {
+    for of in Motif::ALL {
         let mut p = begun("Gutenberg");
         for l in p.layers.get_mut(&MARK).unwrap() { l.pattern = Some(Pattern { of, ..Pattern::default() }); }
         let f = Family::build(&p).unwrap();
-        assert!(f.takes(Kind::Outline) && f.takes(Kind::Shadow), "{of:?}");
-        assert!(f.takes(Kind::Block) || matches!(of, Motif::Dots | Motif::Grid), "{of:?}");
+        assert_eq!(f.takes(Kind::Outline) && f.takes(Kind::Shadow), !matches!(of, Motif::Honeycomb | Motif::Crosses), "{of:?}");
+        assert_eq!(f.takes(Kind::Block), !matches!(of, Motif::Dots | Motif::Grid | Motif::Zigzag | Motif::Honeycomb | Motif::Crosses | Motif::Scales | Motif::Mosaic), "{of:?}");
     }
 }
 
@@ -147,7 +147,7 @@ fn speed() {
     let ms = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1000.0 };
     let word = begun("Gutenberg");
     println!("plain word: {:.0} ms", ms(&mut || { made(&word); }));
-    for of in [Motif::Stripes, Motif::Waves, Motif::Grid, Motif::Checks, Motif::Dots, Motif::Rings, Motif::Rays] {
+    for of in Motif::ALL {
         for step in [50.0, 20.0] {
             let pattern = Some(Pattern { of, step, ..Pattern::default() });
             let mut one = word.clone();

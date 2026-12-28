@@ -26,7 +26,8 @@ pub struct Art { pub file: File, /// Around it, as a share of its height or its 
     pub last: Pattern }
 impl Default for Art { fn default() -> Art { Art { file: File::Svg, margin: 0.0, size: 2048, paper: Paper::None, last: Pattern::default() } } }
 
-const MOTIFS: [(Motif, &str); 7] = [(Motif::Stripes, "Stripes"), (Motif::Waves, "Waves"), (Motif::Grid, "Grid"), (Motif::Checks, "Checks"), (Motif::Dots, "Dots"), (Motif::Rings, "Rings"), (Motif::Rays, "Rays")];
+const MOTIFS: [(Motif, &str); 14] = [(Motif::Stripes, "Stripes"), (Motif::Waves, "Waves"), (Motif::Grid, "Grid"), (Motif::Checks, "Checks"), (Motif::Dots, "Dots"), (Motif::Rings, "Rings"), (Motif::Rays, "Rays"),
+    (Motif::Zigzag, "Zigzag"), (Motif::Weave, "Weave"), (Motif::Honeycomb, "Honeycomb"), (Motif::Crosses, "Crosses"), (Motif::Scales, "Scales"), (Motif::Mosaic, "Mosaic"), (Motif::Swirl, "Swirl")];
 /// More shapes than this come in as one layer.
 const APART: usize = 40;
 
@@ -35,7 +36,7 @@ fn motif_pictures() -> &'static [BezPath] {
     static ALL: std::sync::OnceLock<Vec<BezPath>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let square = outline::from_path(&KRect::new(-40.0, 0.0, 130.0, 170.0).to_path(0.1));
-        MOTIFS.iter().map(|(of, _)| outline::path(&Pattern { of: *of, step: if *of == Motif::Rays { 60.0 } else { 42.0 }, ink: if *of == Motif::Grid { 0.3 } else { 0.5 }, ..Pattern::default() }.on(&square))).collect()
+        MOTIFS.iter().map(|(of, _)| outline::path(&Pattern { of: *of, step: match of { Motif::Rays | Motif::Swirl => 60.0, Motif::Weave => 40.0, Motif::Honeycomb | Motif::Crosses | Motif::Scales | Motif::Mosaic => 56.0, _ => 42.0 }, ink: match of { Motif::Grid => 0.3, Motif::Honeycomb | Motif::Crosses | Motif::Scales | Motif::Mosaic => 0.7, _ => 0.5 }, ..Pattern::default() }.on(&square))).collect()
     })
 }
 
@@ -111,18 +112,21 @@ impl App {
         let open = switched(ui, "Pattern", &mut on);
         if on != was.is_some() { now = on.then_some(self.art.last); }
         if let Some(p) = now.as_mut().filter(|_| open) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let w = (ui.available_width() - 24.0) / 7.0;
-                for ((of, name), path) in MOTIFS.iter().zip(motif_pictures()) { if picture_tile(ui, path, name, p.of == *of, w).clicked() { p.of = *of; } }
-            });
+            for (row, pictures) in MOTIFS.chunks(7).zip(motif_pictures().chunks(7)) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let w = (ui.available_width() - 24.0) / 7.0;
+                    for ((of, name), path) in row.iter().zip(pictures) { if picture_tile(ui, path, name, p.of == *of, w).clicked() { p.of = *of; } }
+                });
+            }
             let h = 34.0;
             fader(ui, "Size", &format!("{:.0}", p.step), &mut p.step, 8.0..=200.0, 50.0, h).on_hover_text("From one to the next.");
             fader(ui, "Ink", &percent(p.ink), &mut p.ink, 0.05..=0.95, 0.5, h).on_hover_text("How much of it is black.");
             if p.of != Motif::Rings { fader(ui, "Angle", &format!("{:.0}°", p.angle).replace('-', "−"), &mut p.angle, -90.0..=90.0, 0.0, h); }
-            if p.of != Motif::Rays { fader(ui, "Fade", &signed(p.fade * 100.0), &mut p.fade, -1.0..=1.0, 0.0, h).on_hover_text("From light to dark across the shape. All the way, the dark end is solid."); }
+            if p.of.fades() { fader(ui, "Fade", &signed(p.fade * 100.0), &mut p.fade, -1.0..=1.0, 0.0, h).on_hover_text("From light to dark across the shape. All the way, the dark end is solid."); }
+            if p.of.fades() && p.fade != 0.0 { fader(ui, "Position", &signed(p.position * 100.0), &mut p.position, -0.9..=0.9, 0.0, h).on_hover_text("Where the fade is. At 50 half of the shape is at the dark end, at −50 half is at the light one."); }
             fader(ui, "Edge", &format!("{:.0}", p.edge), &mut p.edge, 0.0..=60.0, 0.0, h).on_hover_text("A solid line inside the edge of the shape.");
-            for (v, by) in [(&mut p.step, 1.0), (&mut p.ink, 100.0), (&mut p.angle, 1.0), (&mut p.fade, 100.0), (&mut p.edge, 1.0)] { *v = (*v * by).round() / by; }
+            for (v, by) in [(&mut p.step, 1.0), (&mut p.ink, 100.0), (&mut p.angle, 1.0), (&mut p.fade, 100.0), (&mut p.position, 100.0), (&mut p.edge, 1.0)] { *v = (*v * by).round() / by; }
             if bounds.is_some_and(|b| p.step_in(b) > p.step + 0.5) { note(ui, "As fine as it gets on a shape this large."); }
         }
         if now != was { for &i in &self.chosen { all[i].pattern = now; } }
