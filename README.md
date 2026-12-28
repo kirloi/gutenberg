@@ -63,7 +63,7 @@ Take the one for your system from [Releases](https://github.com/kirloi/gutenberg
 
 The apps aren’t signed yet, so Windows and macOS stop you the first time. On Windows choose More info, then Run anyway. On a Mac open System Settings, Privacy & Security, and choose Open Anyway.
 
-When it opens, Gutenberg asks GitHub whether there is a newer version, and nothing else about you or your letters is sent. If you installed it with the `.msi`, the new one goes in when you close it. Elsewhere it tells you, and you download it. Turn this off in Settings, General.
+When it opens, and every few hours while it is open, Gutenberg asks GitHub whether there is a newer version, and nothing else about you or your letters is sent. A red bar across the window says when there is one. If you installed it with the `.msi`, it goes in when you close the window, or at once with Update now. Elsewhere the bar takes you to the download. Turn this off in Settings, General.
 
 ### With Claude
 

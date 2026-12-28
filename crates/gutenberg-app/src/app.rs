@@ -141,7 +141,8 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
-        let app = App::with(&cc.egui_ctx, Settings::read(cc.storage));
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut app = App::with(&cc.egui_ctx, Settings::read(cc.storage));
         #[cfg(not(target_arch = "wasm32"))]
         if app.settings.updates { app.updates.look(&cc.egui_ctx); }
         app
@@ -330,7 +331,10 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.outside(ctx);
+        {
+            self.outside(ctx);
+            if self.settings.updates && self.updates.due() { self.updates.look(ctx); }
+        }
         self.keys(ctx);
         let shut = crate::parts::Shut::get(ctx).0;
         if shut != self.settings.shut { self.settings.shut = shut; }

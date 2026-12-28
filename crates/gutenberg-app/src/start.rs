@@ -5,11 +5,11 @@ use crate::draw::{self, Icon};
 use crate::parts::*;
 use crate::platform;
 use crate::settings::{wanted_choice, Over, Pane};
-use crate::theme::{bold, brand, semi, text, Brand, FLOAT};
+use crate::theme::{bold, brand, semi, text, Brand, FLOAT, ROUND};
 use crate::window::place;
 use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Stroke, StrokeKind, Ui};
-use gutenberg_core::kurbo::{Affine, Shape as _};
-use gutenberg_core::{names, outline, Blocks, Family, Project, Wanted, WEIGHTS};
+use gutenberg_core::kurbo::{Affine, BezPath, Shape as _};
+use gutenberg_core::{names, outline, Blocks, Family, Motif, Pattern, Project, Wanted};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Begin { Draw, File, Blocks }
@@ -30,9 +30,35 @@ pub struct Start {
     pub logo: Logo,
     /// Letters from numbers, to show what they are.
     blocks: Option<Family>,
+    pictures: Option<Pictures>,
+    /// How much room the first page took when it was last drawn.
+    tall: f32,
 }
 
-impl Start { pub fn new() -> Start { Start { step: 0, draft: Project::default(), begin: Begin::Draw, logo: Logo { from: From::Letters, words: String::new(), weight: 700.0, own: true }, blocks: None } } }
+/// Letters as they come out of here, made once: cutting a pattern for every frame would be a waste.
+#[derive(Clone)]
+struct Pictures { family: BezPath, logo: BezPath, u: BezPath, e: BezPath, other_e: BezPath, r: BezPath }
+
+impl Start { pub fn new() -> Start { Start { step: 0, draft: Project::default(), begin: Begin::Draw, logo: Logo { from: From::Letters, words: String::new(), weight: 700.0, own: true }, blocks: None, pictures: None, tall: 440.0 } }
+
+    fn pictures(&mut self, f: &Family) -> Pictures {
+        self.pictures.get_or_insert_with(|| {
+            let shape = |c: char, w: f64| f.glyphs.get(&c).map(|g| g.at(w)).unwrap_or_default();
+            let filled = |c: char, p: Pattern| outline::path(&p.on(&shape(c, 900.0).outline));
+            let first = shape('A', 700.0);
+            let mut family = outline::path(&first.outline);
+            family.extend((Affine::translate((first.advance, 0.0)) * outline::path(&shape('a', 700.0).outline)).elements().iter().copied());
+            Pictures {
+                family,
+                logo: filled('R', Pattern { step: 95.0, angle: 45.0, ..Pattern::default() }),
+                u: filled('u', Pattern { of: Motif::Waves, step: 62.0, ..Pattern::default() }),
+                e: filled('e', Pattern { of: Motif::Dots, step: 44.0, fade: 1.0, position: 0.3, ..Pattern::default() }),
+                other_e: filled('e', Pattern { of: Motif::Mosaic, step: 80.0, ink: 0.75, ..Pattern::default() }),
+                r: filled('r', Pattern { step: 62.0, angle: 45.0, ..Pattern::default() }),
+            }
+        }).clone()
+    }
+}
 
 fn blocks(p: &mut Project) {
     let b = Blocks { unicase: p.wanted == Wanted::Capitals, ..Blocks::default() };
@@ -75,30 +101,35 @@ impl App {
         let b = brand(ui);
         let mut stay = true;
         let foot = Rect::from_min_max(pos2(form.left(), form.bottom() - 34.0), form.max);
-        place(ui, "start", Rect::from_min_max(form.min, pos2(form.right(), foot.top() - 8.0)), |ui| crate::app::scroll(ui, "start", |ui| {
+        // In the middle of the height there is, or a little above it, where the eye looks for it.
+        let room = foot.top() - 8.0 - form.top();
+        let top = form.top() + ((room - s.tall) * 0.42).max(0.0);
+        place(ui, "start", Rect::from_min_max(pos2(form.left(), top), pos2(form.right(), foot.top() - 8.0)), |ui| crate::app::scroll(ui, "start", |ui| {
+            let begins = ui.cursor().top();
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(RichText::new("Gutenberg").font(bold(38.0)).color(b.ink));
-            ui.label(RichText::new("What do you want to make?").font(text(15.0)).color(b.quiet));
-            ui.add_space(20.0);
+            ui.label(RichText::new("Gutenberg").font(bold(40.0)).color(b.ink));
+            ui.label(RichText::new("What do you want to make?").font(text(16.0)).color(b.quiet));
+            ui.add_space(22.0);
             ui.spacing_mut().item_spacing.y = 10.0;
-            if card(ui, Icon::Letters, "Font family", "Draw the Regular, get every weight. Three short questions, and you can start.", false) { s.step = 1; }
-            if card(ui, Icon::Star, "Letter or logotype", "One drawing on its own, with shapes that cut and cross, and patterns. Saved as SVG, PDF or PNG.", false) { s.step = LOGO; }
-            ui.add_space(4.0);
-            if card(ui, Icon::Folder, "Open", "A Gutenberg project, a Sketch, SVG or PDF drawing, or a photo of letters.", false) { platform::open(self.files.0.clone(), ui.ctx().clone()); }
-            if card(ui, Icon::Search, "Look around the sample", "A finished alphabet to try everything on.", false) { self.sample(); stay = false; }
-            if !self.settings.recent.is_empty() {
-                ui.add_space(4.0);
-                group_name(ui, "Opened lately");
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for path in self.settings.recent.clone() {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    if list_row(ui, Icon::Page, &name, false, None).on_hover_text(path.display().to_string()).clicked() { self.read_again(&path); }
-                }
+            let pictures = s.pictures(&self.guide);
+            if way(ui, &pictures.family, "Font family", "Draw the Regular, get every weight. Three short questions, and you can start.") { s.step = 1; }
+            if way(ui, &pictures.logo, "Letter or logotype", "One drawing, with patterns and shapes that cut and cross. Saved as SVG, PDF or PNG.") { s.step = LOGO; }
+            ui.add_space(14.0);
+            group_name(ui, "Or open");
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if list_row(ui, Icon::Folder, "A project, a drawing or a photo", false, None).on_hover_text("A Gutenberg project, a Sketch, SVG or PDF drawing, or a photo of letters.").clicked() { platform::open(self.files.0.clone(), ui.ctx().clone()); }
+            if list_row(ui, Icon::Search, "The sample, to look around", false, None).on_hover_text("A finished alphabet to try everything on.").clicked() { self.sample(); stay = false; }
+            for path in self.settings.recent.clone() {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if list_row(ui, Icon::Page, &name, false, None).on_hover_text(path.display().to_string()).clicked() { self.read_again(&path); }
             }
+            let tall = ui.cursor().top() - begins;
+            if (tall - s.tall).abs() > 1.0 { s.tall = tall; ui.ctx().request_repaint(); }
         }));
         place(ui, "start foot", foot, |ui| ui.horizontal(|ui| {
             if icon_word(ui, Icon::Settings, if self.news() { "Settings: a newer Gutenberg is out" } else { "Settings" }, false, true) { self.over = Some(Over::Settings(Pane::General)); }
         }));
+        ui.painter().text(foot.right_center(), Align2::RIGHT_CENTER, env!("CARGO_PKG_VERSION"), text(12.5), b.quiet);
         stay
     }
 
@@ -211,18 +242,37 @@ impl App {
         let inner = r.shrink2(vec2(r.width() * 0.1, r.height() * 0.1));
         match s.step {
             0 => {
-                // A case of type, in every weight there is.
-                let (across, down) = (4, 5);
-                let gap = 10.0;
-                let side = ((inner.width() - gap * (across - 1) as f32) / across as f32).min((inner.height() - gap * (down - 1) as f32) / down as f32);
-                let from = inner.center() - vec2(side * across as f32 + gap * (across - 1) as f32, side * down as f32 + gap * (down - 1) as f32) / 2.0;
-                for (i, c) in "Gutenbergaq&RfkSy7gQ".chars().take(across * down).enumerate() {
-                    let t = Rect::from_min_size(from + vec2((i % across) as f32, (i / across) as f32) * (side + gap), vec2(side, side));
-                    let red = i == 0;
-                    ui.painter().rect_filled(t, FLOAT, if red { b.solid_red } else if i % 7 == 3 { b.ink } else { b.card });
-                    let ink = if red { Color32::WHITE } else if i % 7 == 3 { b.on_ink } else { b.ink };
-                    letter(ui, f, c, WEIGHTS[(i * 3 + 7) % 8].1 as f64, t, 0.62, ink);
-                }
+                // The name, a letter in each tile, as they come out of here: in many weights, with their points, in
+                // patterns. The first gets bolder as the pointer goes across.
+                let (across, down, gap) = (3.0, 4.0, 10.0);
+                let page = r.shrink(16.0);
+                let one = vec2((page.width() - gap * (across - 1.0)) / across, (page.height() - gap * (down - 1.0)) / down);
+                let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(page.min + vec2(x * (one.x + gap), y * (one.y + gap)), vec2(one.x * w + gap * (w - 1.0), one.y * h + gap * (h - 1.0)));
+                let paint = ui.painter().clone();
+                let tile = |t: Rect, fill: Color32| { paint.rect_filled(t, FLOAT, fill); };
+                let shape = |c: char, w: f64| f.glyphs.get(&c).map(|g| outline::path(&g.at(w).outline)).unwrap_or_default();
+                let pictures = s.pictures(f);
+
+                let weight = ui.input(|i| i.pointer.hover_pos()).filter(|p| r.contains(*p)).map_or(900.0, |p| 200.0 + 700.0 * ((p.x - page.left()) / page.width()).clamp(0.0, 1.0) as f64);
+                let t = at(0.0, 0.0, 2.0, 2.0);
+                tile(t, b.solid_red);
+                centred(ui, &shape('G', (weight / 20.0).round() * 20.0), t, 0.66, Color32::WHITE);
+                // All in one size, so they read as one word.
+                let put = |x: f32, y: f32, dark: bool, path: &BezPath| {
+                    let t = at(x, y, 1.0, 1.0);
+                    tile(t, if dark { b.ink } else { b.card });
+                    centred(ui, path, t, 0.62 * path.bounding_box().height() / f.metrics.cap, if dark { b.on_ink } else { b.ink });
+                    t
+                };
+                put(2.0, 0.0, false, &pictures.u);
+                put(2.0, 1.0, false, &shape('t', 200.0));
+                put(0.0, 2.0, true, &pictures.e);
+                let t = put(1.0, 2.0, false, &BezPath::new());
+                drawn(ui, f, t.shrink2(vec2(t.width() * 0.12, t.height() * 0.21)), &b);
+                put(2.0, 2.0, false, &shape('b', 900.0));
+                put(0.0, 3.0, false, &pictures.other_e);
+                put(1.0, 3.0, false, &pictures.r);
+                put(2.0, 3.0, true, &shape('g', 300.0));
             }
             1 if s.begin == Begin::Blocks => {
                 if s.blocks.is_none() { let mut p = Project::default(); blocks(&mut p); s.blocks = Family::build(&p); }
@@ -269,6 +319,34 @@ impl App {
 fn rows(ui: &mut Ui, r: Rect, words: &[&str], put: impl Fn(&mut Ui, &str, usize)) {
     let h = r.height() / words.len() as f32;
     for (i, w) in words.iter().enumerate() { place(ui, &format!("row {i}"), Rect::from_min_size(r.min + vec2(0.0, i as f32 * h), vec2(r.width(), h)).shrink2(vec2(0.0, h * 0.08)), |ui| put(ui, w, i)); }
+}
+
+/// A shape in the middle of a tile by its own ink, as tall as this share of it.
+fn centred(ui: &Ui, path: &BezPath, t: Rect, share: f64, ink: Color32) {
+    let bx = path.bounding_box();
+    if bx.width() <= 0.0 || bx.height() <= 0.0 { return; }
+    let k = (t.height() as f64 * share / bx.height()).min(t.width() as f64 * 0.8 / bx.width());
+    let to = Affine::translate((t.width() as f64 / 2.0, t.height() as f64 / 2.0)) * Affine::new([k, 0.0, 0.0, -k, 0.0, 0.0]) * Affine::translate(-bx.center().to_vec2());
+    draw::fill(ui.painter(), t, &(to * path), ink);
+}
+
+/// One of the two things to make here: what comes of it, its name, and what it means. Red under the pointer.
+fn way(ui: &mut Ui, picture: &BezPath, title: &str, under: &str) -> bool {
+    let b = brand(ui);
+    let side = 60.0;
+    let g = ui.painter().layout(under.into(), text(13.0), b.quiet, ui.available_width() - side - 72.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (g.size().y + 46.0).max(side + 28.0)), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    let hot = resp.hovered() || resp.has_focus();
+    ui.painter().rect(r, FLOAT, b.card, Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { b.red } else { b.tile_hover }), StrokeKind::Inside);
+    let t = Rect::from_min_size(pos2(r.left() + 14.0, r.center().y - side / 2.0), vec2(side, side));
+    ui.painter().rect_filled(t, ROUND, if hot { b.solid_red } else { b.tile });
+    centred(ui, picture, t, 0.6, if hot { Color32::WHITE } else { b.ink });
+    let top = r.center().y - (g.size().y + 22.0) / 2.0;
+    ui.painter().text(pos2(t.right() + 16.0, top + 9.0), Align2::LEFT_CENTER, title, semi(16.0), b.ink);
+    ui.painter().galley(pos2(t.right() + 16.0, top + 22.0), g, b.quiet);
+    draw::icon(ui.painter(), pos2(r.right() - 22.0, r.center().y), 18.0, Icon::Right, if hot { b.red } else { b.quiet });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// One letter in the middle of a tile.

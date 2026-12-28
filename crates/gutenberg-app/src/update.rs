@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const HOME: &str = "https://github.com/kirloi/gutenberg/releases/";
 const LAST: &str = "https://api.github.com/repos/kirloi/gutenberg/releases/latest";
@@ -26,7 +27,15 @@ pub enum News {
 }
 
 #[derive(Default)]
-pub struct Updates { news: Arc<Mutex<News>>, pub again: bool }
+pub struct Updates {
+    news: Arc<Mutex<News>>,
+    pub again: bool,
+    /// Told that this one can wait. The next one is said again.
+    pub later: Option<String>,
+    /// Asked to update, with work that may not be saved.
+    pub asking: bool,
+    looked: Option<Instant>,
+}
 
 impl Updates {
     pub fn news(&self) -> News { self.news.lock().map(|n| n.clone()).unwrap_or_default() }
@@ -34,7 +43,11 @@ impl Updates {
     pub fn say(&self, n: News) { *self.news.lock().unwrap() = n; }
     pub fn waiting(&self) -> bool { matches!(self.news(), News::Ready(..) | News::Out(_)) }
 
-    pub fn look(&self, ctx: &egui::Context) {
+    /// A window can stay open for days, so it looks again after some hours. Only if it looked before.
+    pub fn due(&self) -> bool { !self.waiting() && self.looked.is_some_and(|t| t.elapsed() > Duration::from_secs(4 * 3600)) }
+
+    pub fn look(&mut self, ctx: &egui::Context) {
+        self.looked = Some(Instant::now());
         if let Ok(mut n) = self.news.lock() { if matches!(*n, News::Looking | News::Getting(_)) { return; } *n = News::Looking; }
         let (news, ctx) = (self.news.clone(), ctx.clone());
         std::thread::spawn(move || {

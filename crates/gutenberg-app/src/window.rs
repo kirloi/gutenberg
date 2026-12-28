@@ -131,8 +131,51 @@ impl App {
         self.windows_over(ui);
     }
 
+    /// A newer version, across the whole window: a dot on the settings button is not seen.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_bar(&mut self, ui: &mut Ui, all: &mut Rect) {
+        use crate::update::{show, News, PAGE};
+        let (version, here) = match self.updates.news() { News::Ready(v, _) => (v, true), News::Out(v) => (v, false), _ => return };
+        if self.updates.later.as_ref() == Some(&version) { return; }
+        let asking = here && self.updates.asking;
+        let words = match (here, asking) {
+            (_, true) => "Gutenberg closes to update, and doesn’t ask about your work. Save it first.".to_string(),
+            (true, _) if self.settings.updates => format!("Gutenberg {version} is ready. Update now, or it goes in when you close the window."),
+            (true, _) => format!("Gutenberg {version} is ready."),
+            (false, _) => format!("Gutenberg {version} is out."),
+        };
+        let b = brand(ui);
+        // Where there is no room beside the words, the buttons go under them.
+        let (narrow, wide) = (all.width() < 660.0, if asking { 320.0 } else { 200.0 });
+        let g = ui.painter().layout(words, semi(13.5), egui::Color32::WHITE, all.width() - if narrow { 44.0 } else { wide + 50.0 });
+        let r = Rect::from_min_size(all.min + vec2(8.0, 6.0), vec2(all.width() - 16.0, if narrow { g.size().y + 60.0 } else { g.size().y.max(32.0) + 14.0 }));
+        ui.painter().rect_filled(r, ROUND, b.solid_red);
+        let top = if narrow { r.top() + 10.0 } else { r.center().y - g.size().y / 2.0 };
+        ui.painter().galley(pos2(r.left() + 14.0, top), g, egui::Color32::WHITE);
+        let buttons = if narrow { Rect::from_min_max(pos2(r.left() + 14.0, r.bottom() - 42.0), r.max - vec2(8.0, 10.0)) } else { Rect::from_min_max(pos2(r.right() - wide - 8.0, r.top()), r.max - vec2(8.0, 0.0)) };
+        row(ui, "update", buttons, !narrow, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            // From the right end they come the other way round.
+            let mut order = if asking { vec!["Save", "Close and update", "Later"] } else { vec![if here { "Update now" } else { "Download" }, "Later"] };
+            if !narrow { order.reverse(); }
+            for name in order {
+                if !button(ui, name, true).clicked() { continue; }
+                match name {
+                    "Save" => self.save_project(ui.ctx()),
+                    "Download" => show(PAGE),
+                    "Later" => { self.updates.later = Some(version.clone()); self.updates.asking = false; }
+                    "Update now" if !self.past.is_empty() => self.updates.asking = true,
+                    _ => { self.updates.again = true; ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
+                }
+            }
+        });
+        all.min.y = r.bottom() + 6.0;
+    }
+
     /// What went well or didn't, until it is read.
     fn message_bar(&mut self, ui: &mut Ui, all: &mut Rect) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.update_bar(ui, all);
         let Some(m) = self.message.clone() else { return };
         let b = brand(ui);
         let g = ui.painter().layout(m, text(13.5), b.ink, all.width() - 100.0);

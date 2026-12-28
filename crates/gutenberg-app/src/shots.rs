@@ -531,6 +531,30 @@ fn a_newer_version_is_told_and_can_be_turned_off() {
     // One that nobody asked about says nothing, and tests never ask.
     let mut h = open(quiet(), [1280.0, 800.0], egui::Theme::Light, false);
     assert_eq!(app(&mut h).updates.news(), News::Unasked);
+    assert!(h.query_by_label("Update now").is_none());
+    // In the window itself, on the start window too, until it is told to wait. A newer one is said again.
+    for start in [true, false] { for size in [[1280.0, 800.0], [400.0, 800.0]] {
+        let mut h = open(Settings { start, ..Default::default() }, size, egui::Theme::Light, false);
+        app(&mut h).updates.say(News::Ready("9.0.0".into(), "none.msi".into()));
+        h.run_steps(3);
+        press(&mut h, "Later");
+        assert!(h.query_by_label("Update now").is_none());
+        app(&mut h).updates.say(News::Ready("9.1.0".into(), "none.msi".into()));
+        h.run_steps(3);
+        // With something done, it first says to save.
+        let p = app(&mut h).project.clone();
+        app(&mut h).past = vec![p];
+        press(&mut h, "Update now");
+        assert!(!app(&mut h).updates.again && h.query_by_label("Save").is_some());
+        press(&mut h, "Close and update");
+        assert!(app(&mut h).updates.again);
+        let mut h = open(Settings { start, ..Default::default() }, size, egui::Theme::Light, false);
+        app(&mut h).past.clear();
+        app(&mut h).updates.say(News::Ready("9.0.0".into(), "none.msi".into()));
+        h.run_steps(2);
+        press(&mut h, "Update now");
+        assert!(app(&mut h).updates.again);
+    } }
     press(&mut h, "Settings");
     assert!(h.query_by_label("Look for a newer version").is_some());
     app(&mut h).updates.say(News::Ready("9.0.0".into(), "none.msi".into()));
@@ -1534,6 +1558,15 @@ fn logotypes() {
     }
     let mut h = open(Settings::default(), [1280.0, 800.0], egui::Theme::Light, true);
     shot(&mut h, "start");
+    h.hover_at(pos2(900.0, 330.0));
+    shot(&mut h, "start-hover");
+    h.hover_at(pos2(120.0, 330.0));
+    shot(&mut h, "start-light");
+    for (name, size, theme, lately) in [("start-dark", [1280.0, 800.0], egui::Theme::Dark, 5), ("start-low", [900.0, 560.0], egui::Theme::Light, 5), ("start-large", [1920.0, 1080.0], egui::Theme::Light, 2), ("start-phone", [390.0, 780.0], egui::Theme::Light, 2)] {
+        let recent = (0..lately).map(|i| std::path::PathBuf::from(format!("Tejo {i}.gutenberg"))).collect();
+        let mut h = open(Settings { recent, ..Default::default() }, size, theme, true);
+        shot(&mut h, name);
+    }
     app(&mut h).start.as_mut().unwrap().step = crate::start::LOGO;
     app(&mut h).start.as_mut().unwrap().logo.words = "Tejo".into();
     shot(&mut h, "start-letters");
@@ -1548,8 +1581,16 @@ fn logotypes() {
     }
     let mut g = open(quiet(), [1280.0, 800.0], egui::Theme::Light, true);
     app(&mut g).updates.say(crate::update::News::Ready("9.0.0".into(), "none.msi".into()));
+    shot(&mut g, "update-bar");
+    app(&mut g).updates.asking = true;
+    shot(&mut g, "update-asks");
     app(&mut g).over = Some(Over::Settings(Pane::General));
     shot(&mut g, "updates");
+    for (name, start, size, theme) in [("start", true, [1280.0, 800.0], egui::Theme::Light), ("phone", false, [400.0, 800.0], egui::Theme::Dark)] {
+        let mut g = open(Settings { start, ..Default::default() }, size, theme, true);
+        app(&mut g).updates.say(crate::update::News::Ready("9.0.0".into(), "none.msi".into()));
+        shot(&mut g, &format!("update-{name}"));
+    }
     app(&mut h).chosen = vec![1];
     app(&mut h).open[0] = Part::Pattern;
     shot(&mut h, "one-in-hand");
